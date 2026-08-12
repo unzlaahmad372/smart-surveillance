@@ -1,0 +1,58 @@
+# OmniGuard Configuration
+camera:
+  source: 0  # Laptop webcam (change to IP Webcam URL later)
+  resolution:
+    width: 1280
+    height: 720
+  fps: 30
+
+detection:
+  model_path: "models/omniguard_yolov8.pt"
+  confidence_threshold: 0.5
+  classes:
+    - person
+    - fire
+    - weapon
+
+roi:
+  enabled: true
+  coordinates:
+    x1: 100
+    y1: 50
+    x2: 1180
+    y2: 670
+
+face_recognition:
+  tolerance: 0.6
+  known_faces_dir: "data/faces"
+
+decision_engine:
+  cooldown_seconds: 30
+  duplicate_prevention: true
+  dedup_windows:
+    person: 15
+    fire: 10
+    weapon: 10
+  visitor_mode:
+    enabled: false
+    cooldown_seconds: 120
+
+notifications:
+  email:
+    enabled: true
+    smtp_server: "smtp.gmail.com"
+    smtp_port: 587
+    sender: ""
+    recipient: ""
+  sms:
+    enabled: true
+    # Twilio credentials in .env file
+
+storage:
+  database: "data/omniguard.db"
+  evidence_dir: "evidence"
+
+dashboard:
+  host: "127.0.0.1"
+  port: 8000
+  secret_key: ""  # Set in .env

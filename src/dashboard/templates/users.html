@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Authorized Users{% endblock %}
+{% block content %}
+<div class="card">
+    <h2>Add User - Upload Photos</h2>
+    <form method="post" action="/users/add" enctype="multipart/form-data" style="display: flex; gap: 10px; margin-top: 15px; align-items: end;">
+        <div style="flex: 1;">
+            <label style="color: #aaa; font-size: 0.9rem;">Name</label>
+            <input type="text" name="name" placeholder="Person name" required>
+        </div>
+        <div style="flex: 1;">
+            <label style="color: #aaa; font-size: 0.9rem;">Face Photos (select multiple)</label>
+            <input type="file" name="photos" accept="image/*" multiple required>
+        </div>
+        <button type="submit" class="btn" style="height: 42px;">Upload</button>
+    </form>
+</div>
+
+<div class="card">
+    <h2>Add User - Capture from Live Feed</h2>
+    <p style="color: #aaa; margin-bottom: 15px;">Stand in front of the camera and click Capture.</p>
+    <div style="display: flex; gap: 20px; align-items: start;">
+        <div>
+            <img src="/video_feed" style="width: 400px; border-radius: 8px; border: 2px solid #00d4ff;">
+        </div>
+        <form method="post" action="/users/capture" style="display: flex; flex-direction: column; gap: 10px;">
+            <label style="color: #aaa; font-size: 0.9rem;">Name</label>
+            <input type="text" name="name" placeholder="Person name" required>
+            <button type="submit" class="btn" style="background: #00e676; color: #000;">📸 Capture</button>
+        </form>
+    </div>
+</div>
+
+<div class="card">
+    <h3>Registered Users</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Name</th>
+                <th>Added</th>
+                <th>Photos</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for u in users %}
+            <tr>
+                <td>{{ u.id }}</td>
+                <td>{{ u.name }}</td>
+                <td>{{ u.added_at }}</td>
+                <td>{{ u.photo_count if u.photo_count is defined else "-" }}</td>
+                <td>
+                    <form method="post" action="/users/add_photo/{{ u.name }}" enctype="multipart/form-data" style="display:inline;">
+                        <input type="file" name="photos" accept="image/*" multiple required style="width: 150px; margin-bottom: 0; display: inline; padding: 3px;">
+                        <button type="submit" class="btn" style="padding: 5px 10px; font-size: 0.8rem;">+ Add</button>
+                    </form>
+                    <form method="post" action="/users/delete/{{ u.id }}" style="display:inline; margin-left: 5px;">
+                        <button type="submit" class="btn btn-danger" style="padding: 5px 10px; font-size: 0.8rem;">Remove</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% if not users %}
+    <p style="color: #aaa; margin-top: 15px;">No authorized users registered.</p>
+    {% endif %}
+</div>
+{% endblock %}

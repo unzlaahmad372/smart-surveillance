@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<div class="card">
+    <h2>System Settings</h2>
+    <form method="post" action="/settings/update" style="margin-top: 20px; max-width: 500px;">
+        <div style="margin-bottom: 20px;">
+            <label style="color: #aaa;">Visitor Mode</label>
+            <select name="visitor_mode">
+                <option value="off" {% if visitor_mode == "off" %}selected{% endif %}>OFF - Instant Alerts</option>
+                <option value="on" {% if visitor_mode == "on" %}selected{% endif %}>ON - Extended Cooldown</option>
+            </select>
+        </div>
+        <div style="margin-bottom: 20px;">
+            <label style="color: #aaa;">Confidence Threshold</label>
+            <input type="number" name="confidence" value="{{ confidence }}" min="0.1" max="1.0" step="0.05">
+        </div>
+        <button type="submit" class="btn">Save Settings</button>
+    </form>
+</div>
+{% endblock %}

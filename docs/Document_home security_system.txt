@@ -1,0 +1,368 @@
+
+INTELLIGENT HOME SECURITY SYSTEM: OMNIGUARD
+ABSTRACT
+Home security systems play an important role in protecting residential properties from unauthorized access, fire hazards, and other security threats. Traditional surveillance systems mainly record video footage and require continuous human monitoring, which often leads to delayed responses and reduced efficiency. To overcome these limitations, this project presents OmniGuard: An Intelligent Home Security System, an AI-powered edge-based surveillance solution that provides real-time threat detection and automated security monitoring. 
+The proposed system integrates a custom-trained YOLOv8 model for detecting persons, fire, and weapons, along with CNN-based facial recognition to distinguish authorized users from unknown individuals. An Intelligent Decision Engine performs Region of Interest (ROI) validation, confidence analysis, duplicate alert prevention, and Visitor Mode management to reduce false alarms and unnecessary notifications. The system uses an Android smartphone as an IP Webcam for live video streaming, while OpenCV processes video frames locally to ensure fast response and reduced dependence on cloud services. 
+A FastAPI-based web dashboard enables administrators to monitor live video feeds, manage authorized users, configure system settings, and review detection history. Detection logs, evidence images, and user information are securely stored in a local SQLite database. When a verified threat is detected, the system automatically sends Email and SMS notifications, allowing homeowners to respond quickly to potential security incidents. 
+By combining computer vision, deep learning, facial recognition, intelligent decision-making, and automated notifications into a single edge-based platform, OmniGuard provides a cost-effective, scalable, and reliable home security solution. The proposed system enhances detection accuracy, minimizes false alerts, and delivers real-time protection for residential environments without requiring continuous human supervision.
+Keywords:- Yolo 8, Fahim, sadia, mehwish. Aamna, areeha
+
+CONTENTS
+      1	Introduction	1
+1.1	Project Overview	1
+1.2	Proposed Solution	2
+1.3	Objectives	4
+1.4	Project Scope	5
+      2	Background Information	8
+2.1	Introduction	8
+2.2	Home Security System	9
+2.3	Artificial Intelligence	9
+2.4	Computer Vision	11
+2.5	Deep Learning	12
+2.6	OpenCV	13
+2.7	YOLOv8	14
+      2.7.1	Role in OmniGuard	15
+2.8	Face Recognition	16
+      2.8.1	Role in OmniGuard	16
+2.9	Region of Interest	17
+      2.9.1	Role in OmniGuard	18
+2.10	FastAPI	18
+      2.10.1	Role in OmniGuard	19
+2.11	SQLite Database	19
+      2.11.1	Role in OmniGuard	20
+2.12	SMTP Email Service	20
+      2.12.1	Role in OmniGuard	21
+2.13	Twilio SMS API	21
+      2.13.1	Role in OmniGuard	22
+2.14	Intelligence Decision Engine	22
+      2.14.1	Role in OmniGuard	23
+2.15	Visitor Mode	23
+      2.15.1	Role in OmniGuard	24
+      3	Related Work	25
+      3.1	Literature Review	25
+3.2	Review of Existing Studies	28
+      3.2.1	H. Sodhro et al. (2025)	28
+      3.2.2	IRE Journals (2025)	28
+      3.2.3	MDPI Engineering Proceedings (2025)	29
+      3.2.4	Scientific Reports (Nature) (2025)	30
+      3.2.5	WSEAS (2025)	30
+      3.2.6	PLOS ONE (2025)	31
+      3.2.7	MDPI Drones (2024)	32
+3.3	Comparative Analysis	32
+      4	System design	36
+4.1	Use Case Diagram	36
+4.2	Descriptive Use cases	36
+      4.2.1	Sample Template for Descriptive Use Case Login	37
+      4.2.2	Descriptive Use Case for Live Video Monitoring	37
+      4.2.3	Descriptive Use Case for Configuring System Parameters	39
+      4.2.4	Descriptive Use Case for Performing Transactional Audit	40
+4.3	Software Architecture Diagram	43
+4.4	Entity Relationship Diagram	44
+4.5	Activity Diagrams	45
+      4.5.1	Real-time AI Inference Pipeline Flow	45
+      4.5.2	Decision Core and Visitor Logic	46
+4.6	Class Diagram	47
+4.7	Sequence Diagrams	48
+      4.7.1	OmniGuard Multi-Threat Detection and Action Sequence TimeLine	48
+      4.7.2	Admin Authentication and Session Management Sequence	49
+      5. References	1
+
+
+LIST OF FIGURES
+Fig 2.1: Core Components of the Proposed OmniGuard System……………………..……..24
+Fig 4.1 Use Case …………………………………………………………………………......36
+Fig 4.3 Software Architecture Diagram………………………………………………………43
+Fig 4.4 Entity Relationship Diagram	44
+Fig 4.5 Activity Diagrams	45
+Fig 4.5.1 Real-time AI Inference Pipeline Flow	45
+Fig 4.5.2 Decision Core and Visitor Logic	46
+Fig 4.6 Class Diagram	47
+Fig 4.7 Sequence Diagrams	48
+Fig 4.7.1 OmniGuard Multi-Threat Detection and Action Sequence TimeLine	48
+Fig 4.7.2 Admin Authentication and Session Management Sequence	49
+
+
+
+
+      
+
+
+LIST OF TABLES
+           Table 3.1: Literature Review………………………………………………………….26
+           Table 3.3: Comparison Analytics……………………………………………………..32
+            Table 4.1: Login Use Case………………….……………………………………..…37
+      Table 4.2: Live Video Monitoring Use Case………………………………………...37
+      Table 4.3: Toggle Dynamic Operational Parameters Use Case……………………...39
+            Table 4.4: Perform Transactional Audit Use Case………………………………..….41
+            
+
+
+      
+      
+            
+
+      
+ 
+1 INTRODUCTION
+1.1 Project Overview 
+      Home security has become an increasingly important concern due to the rising number of burglary, unauthorized intrusion, fire incidents, and other security threats in residential environments. Conventional surveillance systems mainly record video footage and require continuous human observation, making them inefficient for real-time threat detection and emergency response. As a result, there is a growing need for intelligent surveillance systems that can automatically analyze video streams, identify potential threats, and notify homeowners without requiring constant monitoring.
+      Recent advancements in Artificial Intelligence (AI), Computer Vision (CV), and Deep Learning (DL) have significantly improved the capabilities of modern surveillance systems. Object detection models such as YOLOv8 can accurately identify multiple objects in real time, while facial recognition techniques can distinguish between authorized and unauthorized individuals. These technologies enable surveillance systems to make intelligent decisions instead of simply recording events. Furthermore, edge computing allows video processing to be performed locally, reducing response time and minimizing dependence on cloud-based services.
+      Despite these technological advancements, most existing home security solutions are designed to perform only specific tasks, such as intrusion detection, facial recognition, or fire detection. Very few systems integrate multiple security functions into a single platform capable of detecting different types of threats simultaneously. In addition, many commercial systems rely on expensive hardware, cloud subscriptions, or proprietary devices, making them less affordable for residential users.
+      To address these limitations, this project proposes OmniGuard: Intelligent Home Security System, an AI-powered surveillance solution that combines real-time person, fire, and weapon detection using a custom-trained YOLOv8 model, CNN-based facial recognition for authorized user verification, ROI (Region of Interest) validation, an Intelligent Decision Engine, and Visitor Mode for adaptive alert management. The system uses an Android mobile phone running the IP Webcam application as the camera source and processes video streams locally through OpenCV and FastAPI. Detection logs, evidence images, and alert history are stored in an SQLite database, while critical security events automatically trigger Email and SMS notifications. Through its web-based dashboard, administrators can monitor live video, manage authorized users, review detection history, and configure system parameters from a centralized interface.
+      The proposed OmniGuard system provides an affordable, intelligent, and practical home security solution by integrating multiple AI technologies into a single edge-based surveillance platform. Its modular architecture improves system scalability while reducing hardware requirements and enabling real-time security monitoring for residential environments.
+1.2 Proposed Solution
+      The increasing use of surveillance cameras has improved residential security; however, most conventional surveillance systems still depend on continuous human monitoring. Homeowners are required to observe live camera feeds or manually review recorded footage to identify security incidents. This approach is time-consuming, inefficient, and increases the possibility of delayed responses to critical situations such as unauthorized entry, fire outbreaks, or the presence of dangerous weapons.
+      Existing AI-based surveillance systems have addressed specific security challenges by introducing technologies such as object detection, facial recognition, or fire detection. However, the majority of these systems are designed to perform only a single task and lack the capability to detect multiple threats simultaneously. In addition, many commercial solutions rely on cloud computing services, proprietary hardware, or expensive subscription models, limiting their accessibility for residential users. Most existing systems also do not provide intelligent decision-making, visitor-based alert control, centralized management, or comprehensive evidence management within a single platform.
+      Another significant limitation is the generation of unnecessary or repeated alerts, which can overwhelm users and reduce the effectiveness of the surveillance system. Furthermore, many existing solutions do not distinguish between authorized family members and unknown individuals, resulting in false alarms and inefficient security management.
+      To overcome these limitations, this project proposes OmniGuard: Intelligent Home Security System, an edge-based intelligent surveillance solution that integrates multiple AI technologies into a unified platform. The proposed system employs a custom-trained YOLOv8 model to detect persons, fire, and weapons in real time, while CNN-based facial recognition verifies authorized users. An Intelligent Decision Engine performs ROI-based validation and threat assessment before generating alerts. The system also incorporates Visitor Mode to reduce unnecessary notifications, stores detection logs and evidence in a local SQLite database, and provides real-time Email and SMS alerts through a centralized FastAPI web dashboard. This integrated approach enhances residential security by delivering accurate, efficient, and automated threat detection without requiring continuous human supervision.
+1.3 Objectives
+      The primary objective of this project is to develop an intelligent AI-powered home security system that provides real-time surveillance, automated threat detection, and instant notification services for residential environments. The proposed OmniGuard system aims to improve home security by integrating multiple computer vision and deep learning technologies into a single edge-based platform.
+      The specific objectives of the proposed system are as follows:
+* To develop a real-time home surveillance system using an Android mobile device as an IP Webcam for continuous video streaming. 
+* To implement a custom-trained YOLOv8 model capable of detecting persons, fire, and weapons in real time. 
+* To integrate a CNN-based facial recognition module for identifying authorized and unauthorized individuals. 
+* To implement Region of Interest (ROI) validation for improving detection accuracy and reducing unnecessary object processing. 
+* To design an Intelligent Decision Engine that evaluates detected events before generating security alerts. 
+* To implement Visitor Mode for minimizing repetitive notifications during expected visitor activity. 
+* To develop a FastAPI-based web dashboard that enables administrators to monitor live video streams, manage authorized users, configure system parameters, and review detection history. 
+* To maintain detection logs, alert history, user information, and evidence records using a local SQLite database. 
+* To generate real-time Email and SMS notifications whenever a verified security threat is detected. 
+* To develop an affordable and scalable edge-based surveillance system that reduces dependency on cloud computing while ensuring efficient real-time performance.                              
+1.4 Project Scope
+      The scope of the proposed OmniGuard system is limited to providing an intelligent, AI-powered home security solution for residential environments through real-time video surveillance and automated threat detection. The system is designed to monitor live video streams captured from an Android smartphone running the IP Webcam application. All video processing and analysis are performed locally on a computer using Computer Vision and Deep Learning techniques, eliminating the need for cloud-based processing.
+      The proposed system is capable of detecting three major security threats: persons, fire, and weapons. Once a person is detected, the facial recognition module verifies whether the individual is an authorized user or an unknown person by comparing facial features with the stored database. The detection results are then evaluated by the Intelligent Decision Engine, which applies Region of Interest (ROI) validation, confidence threshold analysis, Visitor Mode rules, and duplicate alert prevention before determining whether a security alert should be generated.
+      The system also provides a web-based dashboard developed using FastAPI, allowing the administrator to monitor live video streams, manage authorized users, configure Visitor Mode, and review detection and alert history. All security events, user information, and captured evidence are stored in a local SQLite database. When a verified threat is identified, the system automatically sends Email and SMS notifications to the administrator to ensure a timely response.
+      The current implementation supports a single-camera surveillance setup using an Android IP Webcam and is intended primarily for residential applications. Features such as multi-camera integration, cloud storage, mobile applications, remote Internet-based monitoring, biometric authentication beyond facial recognition, and advanced video analytics are beyond the scope of this project. These enhancements may be considered in future development to further improve the functionality and scalability of the system.
+1.5     Proposed Solution
+      The proposed solution, OmniGuard, is an AI-powered home security and surveillance system developed to provide intelligent real-time monitoring for residential environments. Unlike conventional surveillance systems that only record video footage, OmniGuard actively analyzes live video streams, detects potential security threats, and generates immediate notifications whenever suspicious activities are identified.
+      The system utilizes an Android smartphone running the IP Webcam application as the primary video source. The live video stream is transmitted to the local processing unit, where OpenCV captures and preprocesses individual frames before forwarding them to a custom-trained YOLOv8 object detection model. The model is specifically trained to detect three security-related classes: Person, Fire, and Weapon.
+      When a person is detected, the system automatically activates the CNN-based Facial Recognition module to verify whether the detected individual is an authorized user or an unknown person. Instead of generating alerts immediately after every detection, OmniGuard forwards all detection results to an Intelligent Decision Engine, which performs additional verification using Region of Interest (ROI) validation, confidence threshold evaluation, Visitor Mode configuration, and duplicate alert prevention. This multi-stage verification process significantly reduces false alarms while ensuring that genuine threats receive immediate attention.
+      Once a security threat has been verified, the system records the event by storing detection details, timestamps, confidence scores, and captured evidence in a local SQLite database. Simultaneously, the administrator receives Email and SMS notifications, allowing rapid response to security incidents even when away from home. A FastAPI-based web dashboard provides centralized access for live monitoring, authorized user management, Visitor Mode configuration, and the review of detection and alert history.
+      By integrating Computer Vision, Deep Learning, facial recognition, intelligent decision-making, and automated notification services into a single edge-based platform, OmniGuard offers a practical, cost-effective, and scalable solution for modern residential security. The proposed system improves threat detection accuracy, minimizes unnecessary notifications, and provides homeowners with a reliable mechanism for continuous real-time surveillance.
+      
+
+
+2 BACKGROUND INFORMATION
+2.1 Introduction
+      The rapid advancement of Artificial Intelligence (AI), Computer Vision (CV), and Deep Learning (DL) has transformed conventional surveillance systems into intelligent security solutions capable of analyzing visual information in real time. Unlike traditional surveillance systems that primarily record video footage, modern AI-based systems can automatically detect suspicious activities, recognize individuals, identify hazardous objects, and generate instant alerts without continuous human supervision. These advancements have significantly improved the efficiency, accuracy, and reliability of security monitoring in residential, commercial, and industrial environments.
+      The proposed OmniGuard system combines several modern technologies to provide an intelligent and cost-effective home security solution. The system utilizes an Android smartphone as an IP Webcam for live video acquisition, while OpenCV processes incoming frames before forwarding them to a custom-trained YOLOv8 model for real-time object detection. In addition to detecting persons, fire, and weapons, the system employs CNN-based facial recognition to identify authorized users and an Intelligent Decision Engine to evaluate potential threats before generating notifications. FastAPI provides communication between the backend services and the web dashboard, whereas SQLite stores system records, detection logs, and alert history.
+      This chapter introduces the fundamental concepts and technologies that support the development of OmniGuard. It explains the theoretical background of Artificial Intelligence, Computer Vision, Deep Learning, OpenCV, YOLOv8, Face Recognition, Region of Interest (ROI), FastAPI, SQLite, SMTP Email Service, Twilio SMS API, the Intelligent Decision Engine, and Visitor Mode. Understanding these technologies provides the technical foundation for the system architecture and design presented in the following chapters.
+2.2 Home Security System
+      A home security system is designed to protect residential properties against threats such as unauthorized access, burglary, fire incidents, and other security-related risks. Traditionally, home security relied on surveillance cameras that continuously recorded video footage for later investigation. Although these systems helped preserve evidence, they offered limited support for real-time threat detection because human operators were still required to monitor live video streams or manually review recorded footage after an incident occurred.
+      With the advancement of Artificial Intelligence and Computer Vision, modern home security systems have evolved from passive monitoring solutions into intelligent surveillance platforms capable of automatically analyzing visual information. These systems can identify suspicious activities, recognize familiar individuals, detect hazardous objects, and generate alerts immediately after a threat is detected. Such capabilities significantly reduce response time and improve the overall effectiveness of residential security.
+      The proposed OmniGuard system follows this intelligent surveillance approach by integrating real-time object detection, facial recognition, automated decision-making, and instant notification services into a unified platform. Unlike conventional CCTV systems that simply record events, OmniGuard continuously analyzes live video streams and assists homeowners by providing timely information about potential security threats.
+2.3 Artificial Intelligence
+      Artificial Intelligence (AI) is a branch of computer science that focuses on developing intelligent systems capable of performing tasks that normally require human reasoning, learning, perception, and decision-making. Instead of following fixed instructions, AI systems can analyze large amounts of data, recognize patterns, learn from previous observations, and make informed decisions with minimal human intervention. These capabilities have made AI one of the most influential technologies in modern computing.
+      In the field of intelligent surveillance, AI plays a significant role in automating security operations that were previously dependent on continuous human observation. By analyzing live video streams in real time, AI-based systems can detect suspicious activities, recognize individuals, identify hazardous situations, and respond more quickly than conventional surveillance systems. This automation improves both the accuracy of threat detection and the efficiency of security monitoring while reducing the possibility of human error.
+      The rapid growth of AI has also accelerated the development of advanced security applications by integrating Computer Vision, Deep Learning, and intelligent decision-making techniques. These technologies enable surveillance systems to process visual information, classify objects, and evaluate security events without requiring manual analysis. As a result, modern AI-powered surveillance systems provide faster response times, higher detection accuracy, and improved operational reliability.
+      In the proposed OmniGuard system, Artificial Intelligence serves as the foundation of the entire surveillance framework. AI techniques are used to analyze live video captured from the IP Webcam, detect persons, fire, and weapons using a custom-trained YOLOv8 model, verify user identities through CNN-based facial recognition, and evaluate detected events using the Intelligent Decision Engine. By combining these AI-driven components, OmniGuard provides an intelligent, automated, and reliable home security solution capable of responding to security threats in real time.
+2.4 Computer Vision 
+      Computer Vision (CV) is a specialized field of Artificial Intelligence that enables computers to acquire, process, and interpret visual information from images and videos. The primary objective of Computer Vision is to allow machines to understand visual scenes in a manner similar to human vision by identifying objects, recognizing patterns, detecting motion, and extracting meaningful information from digital images.
+      Computer Vision has become a fundamental technology in intelligent surveillance systems because it automates the analysis of visual data and reduces the need for continuous human monitoring. Instead of relying solely on recorded footage, Computer Vision algorithms can process live video streams, locate objects of interest, identify abnormal events, and support rapid decision-making during security incidents. These capabilities make Computer Vision highly suitable for applications such as traffic monitoring, medical imaging, industrial inspection, autonomous vehicles, and smart surveillance systems.
+      Modern Computer Vision systems frequently integrate Deep Learning models to improve detection accuracy under different environmental conditions, including changes in lighting, viewing angles, object size, and background complexity. The combination of Computer Vision and Deep Learning enables surveillance systems to recognize multiple objects simultaneously while maintaining real-time performance.
+      Within the proposed OmniGuard system, Computer Vision is responsible for processing live video frames received from the Android IP Webcam. OpenCV captures and preprocesses each frame before forwarding it to the custom-trained YOLOv8 model for object detection. The extracted visual information is then used by the facial recognition module and the Intelligent Decision Engine to determine whether a detected event represents a genuine security threat. Consequently, Computer Vision forms the core visual processing component of the proposed surveillance system.
+2.5 Deep Learning
+      Deep Learning (DL) is an advanced branch of Machine Learning that utilizes artificial neural networks with multiple hidden layers to learn complex patterns directly from large volumes of data. Unlike conventional machine learning algorithms that depend on manually engineered features, Deep Learning automatically extracts meaningful features from images, videos, and other forms of data. This capability enables the development of highly accurate models for tasks such as object detection, image classification, speech recognition, and facial recognition.
+      The remarkable success of Deep Learning has significantly influenced the field of Computer Vision by enabling intelligent systems to recognize objects under varying environmental conditions. Deep learning models are capable of handling challenges such as illumination changes, complex backgrounds, object occlusion, and different viewing angles while maintaining high detection accuracy. As a result, these models have become the preferred choice for modern surveillance, healthcare, autonomous driving, and industrial automation applications.
+      Among various Deep Learning models, the YOLO (You Only Look Once) family has gained widespread recognition for achieving an effective balance between detection accuracy and processing speed. Unlike traditional object detection methods, YOLO processes the entire image in a single forward pass, making it highly suitable for applications requiring real-time performance.
+      In the proposed OmniGuard system, Deep Learning forms the foundation of the intelligent surveillance framework. A custom-trained YOLOv8 model is employed to detect three security-related classes: Person, Fire, and Weapon. The detection results are further processed by the facial recognition module and the Intelligent Decision Engine before security alerts are generated. The integration of Deep Learning enables OmniGuard to perform reliable and efficient threat detection while maintaining real-time processing capability.
+2.6 OpenCV
+      OpenCV (Open Source Computer Vision Library) is one of the most widely used open-source libraries for Computer Vision and digital image processing. It provides an extensive collection of optimized algorithms that support image acquisition, video processing, object detection, feature extraction, image enhancement, motion analysis, and various other computer vision tasks. Due to its high computational efficiency and cross-platform compatibility, OpenCV has become a standard development tool for both academic research and industrial applications.
+      One of the major strengths of OpenCV is its ability to capture and process live video streams from different camera sources while providing seamless integration with Artificial Intelligence and Deep Learning frameworks. It performs image preprocessing operations such as resizing, color space conversion, noise reduction, frame manipulation, and visualization before forwarding processed data to machine learning models for analysis.
+      OpenCV is widely adopted in surveillance systems because it efficiently handles continuous video processing while maintaining real-time performance. It also provides utilities for drawing bounding boxes, displaying labels, tracking detected objects, and visualizing detection results, making it an essential component of intelligent monitoring systems.
+      Within the proposed OmniGuard system, OpenCV acts as the primary image processing engine. It receives the live video stream from the Android IP Webcam, extracts individual video frames, performs basic preprocessing, and forwards the processed frames to the custom-trained YOLOv8 detection model. After object detection, OpenCV is also responsible for displaying detection boundaries, confidence scores, and object labels on the live surveillance feed presented through the FastAPI-based web dashboard.
+2.7 YOLOv8
+      Face Recognition is a biometric identification technology that automatically verifies or identifies individuals by analyzing their unique facial characteristics. Unlike traditional authentication methods such as passwords or access cards, facial recognition relies on biological features that are difficult to duplicate. This technology has become an essential component of intelligent surveillance systems because it enables automated identity verification without requiring physical interaction.
+      A typical face recognition system consists of four major stages: face detection, feature extraction, feature encoding, and identity matching. Initially, the system detects the presence of a human face within an image. It then extracts distinctive facial features and converts them into a numerical representation known as a feature vector or facial embedding. Finally, this representation is compared with previously stored facial templates to determine whether the detected individual matches an authorized user.
+      The performance of facial recognition systems depends on several factors, including image quality, illumination, viewing angle, facial expressions, and partial facial occlusions. Recent advancements in Deep Learning and Convolutional Neural Networks (CNNs) have significantly improved facial recognition accuracy by enabling systems to learn highly discriminative facial features directly from large datasets.
+2.7.1 Role in OmniGuard
+      Within the proposed OmniGuard system, facial recognition is activated only after the YOLOv8 model detects a person. This sequential processing strategy reduces unnecessary computation and improves overall system efficiency. The detected face is compared with the database of registered users to determine whether the individual is authorized. If a valid match is found, the person is recognized as an authorized user. Otherwise, the individual is classified as an unknown person, and the detection is forwarded to the Intelligent Decision Engine for further evaluation before appropriate security actions are taken.
+
+      
+2.8 Face Recognition
+      Face Recognition is a biometric identification technology that automatically verifies or identifies individuals by analyzing their unique facial characteristics. Unlike traditional authentication methods such as passwords or access cards, facial recognition relies on biological features that are difficult to duplicate. This technology has become an essential component of intelligent surveillance systems because it enables automated identity verification without requiring physical interaction.
+      A typical face recognition system consists of four major stages: face detection, feature extraction, feature encoding, and identity matching. Initially, the system detects the presence of a human face within an image. It then extracts distinctive facial features and converts them into a numerical representation known as a feature vector or facial embedding. Finally, this representation is compared with previously stored facial templates to determine whether the detected individual matches an authorized user.
+      The performance of facial recognition systems depends on several factors, including image quality, illumination, viewing angle, facial expressions, and partial facial occlusions. Recent advancements in Deep Learning and Convolutional Neural Networks (CNNs) have significantly improved facial recognition accuracy by enabling systems to learn highly discriminative facial features directly from large datasets.
+2.8.1 Role in OmniGuard
+      Within the proposed OmniGuard system, facial recognition is activated only after the YOLOv8 model detects a person. This sequential processing strategy reduces unnecessary computation and improves overall system efficiency. The detected face is compared with the database of registered users to determine whether the individual is authorized. If a valid match is found, the person is recognized as an authorized user. Otherwise, the individual is classified as an unknown person, and the detection is forwarded to the Intelligent Decision Engine for further evaluation before appropriate security actions are taken.
+2.9 Region of Interest
+      The Region of Interest (ROI) refers to a predefined portion of an image or video frame selected for detailed analysis. Instead of processing every pixel within the entire frame, ROI allows a surveillance system to concentrate only on specific areas that are considered important for monitoring. This selective processing approach reduces computational overhead, improves processing speed, and minimizes false detections caused by irrelevant background regions.
+      ROI is widely applied in intelligent surveillance systems where security monitoring is required only in specific locations, such as entrances, gates, hallways, parking areas, or restricted zones. By limiting object detection to predefined regions, surveillance systems become more efficient while maintaining high detection accuracy.
+      Another important advantage of ROI is its ability to reduce unnecessary processing caused by environmental movements such as trees, vehicles outside the monitoring area, or pedestrians passing beyond the protected zone. Consequently, ROI contributes to both computational efficiency and more reliable threat detection.
+2.9.1 Role in OmniGuard
+      In the proposed OmniGuard system, ROI is incorporated into the Intelligent Decision Engine to improve the reliability of security monitoring. Before generating alerts, the system verifies whether the detected object is located within the predefined monitoring region. Objects detected outside the configured ROI are ignored unless the administrator modifies the monitoring configuration. This validation process significantly reduces false alarms while ensuring that security notifications are generated only for events occurring within important areas of the residence.
+2.10 FastAPI
+      FastAPI is a modern, high-performance Python web framework used for developing Application Programming Interfaces (APIs) and backend services. It is specifically designed to build scalable, secure, and efficient web applications while providing automatic data validation, interactive API documentation, and asynchronous request handling. Due to its excellent performance and simplicity, FastAPI has become one of the most popular frameworks for Artificial Intelligence and Machine Learning applications.
+      Unlike conventional web frameworks, FastAPI efficiently manages communication between different software modules by processing client requests and returning responses with minimal latency. It supports RESTful API development, making it suitable for applications that require continuous interaction between AI models, databases, and web interfaces. Its lightweight architecture also simplifies the integration of intelligent systems with modern web technologies.
+      FastAPI provides several advantages, including high execution speed, automatic API documentation through OpenAPI and Swagger UI, built-in data validation using Pydantic, and support for asynchronous programming. These features improve application performance while reducing development complexity, making FastAPI an ideal choice for real-time surveillance systems.
+2.10.1 Role in OmniGuard
+      In the proposed OmniGuard system, FastAPI serves as the primary backend framework that connects the Artificial Intelligence modules, SQLite database, and web dashboard. It manages administrator authentication, retrieves detection logs and alert history, processes requests related to authorized users, and coordinates communication between different system components. Through FastAPI, administrators can monitor live video streams, configure Visitor Mode, and manage the entire surveillance system using a centralized web interface.
+2.11 SQLite Database
+      SQLite is a lightweight, self-contained, serverless relational database management system that stores data within a single database file. Unlike traditional database servers, SQLite does not require separate installation, configuration, or dedicated server resources. These characteristics make it highly suitable for desktop applications, embedded systems, and intelligent surveillance solutions that require efficient local data storage.
+      SQLite supports standard Structured Query Language (SQL) operations for storing, retrieving, updating, and managing information while maintaining data integrity and reliability. Because of its portability, low memory consumption, and simple deployment process, SQLite has become a popular database solution for Artificial Intelligence, Internet of Things (IoT), and edge computing applications.
+      Another important advantage of SQLite is its ability to operate efficiently without requiring an Internet connection or cloud infrastructure. This makes it particularly useful for edge-based applications where local processing and storage are preferred to reduce operational costs and improve system response time.
+2.11.1 Role in OmniGuard
+      Within the proposed OmniGuard system, SQLite functions as the primary local database for storing administrator credentials, authorized user information, detection logs, alert history, confidence scores, timestamps, and captured evidence. The database enables the FastAPI backend to retrieve historical security records and display them through the web dashboard. Maintaining all surveillance data locally improves privacy, reduces dependency on cloud services, and supports efficient management of security information.
+2.12 SMTP Email Service
+      Simple Mail Transfer Protocol (SMTP) is the standard communication protocol used for transmitting email messages over computer networks. It enables software applications to automatically generate and deliver emails without requiring manual user intervention. SMTP is widely adopted in monitoring systems, web applications, and security platforms where timely notification is essential.
+      In intelligent surveillance systems, email notifications provide an effective mechanism for informing users about important security events. Unlike recorded surveillance footage that must be reviewed manually, automated email alerts immediately notify homeowners whenever suspicious activities or emergency situations are detected. These notifications may include event details, timestamps, and captured evidence to support rapid decision-making.
+      SMTP-based notification systems improve the reliability of security monitoring by ensuring that critical information is delivered even when users are away from the monitored location.
+2.12.1 Role in OmniGuard
+      In the proposed OmniGuard system, SMTP is integrated into the notification module to automatically send email alerts whenever the Intelligent Decision Engine verifies a security threat. Each email contains relevant information regarding the detected event along with supporting evidence, enabling the administrator to quickly assess the situation and take appropriate action without continuously monitoring the live video stream.
+2.13 Twilio SMS API
+      Twilio is a cloud-based communication platform that provides Application Programming Interfaces (APIs) for sending SMS messages, making voice calls, and supporting various communication services. Among its available services, the Twilio SMS API is widely used to deliver automated text messages generated by software applications in response to predefined events.
+      SMS notifications are particularly valuable in surveillance systems because they provide immediate communication even when users are not actively checking emails or monitoring surveillance dashboards. Compared with email notifications, SMS alerts generally achieve faster visibility and can significantly reduce response time during emergency situations.
+      The flexibility of the Twilio API allows developers to integrate reliable messaging services into intelligent applications while maintaining compatibility with multiple communication platforms.
+2.13.1 Role in OmniGuard
+      Within the proposed OmniGuard system, the Twilio SMS API is responsible for delivering instant text message alerts after a security threat has been verified by the Intelligent Decision Engine. By combining SMS notifications with email alerts, OmniGuard increases notification reliability and ensures that administrators receive immediate information regarding security incidents regardless of their current location.
+2.14 Intelligence Decision Engine
+      The Intelligent Decision Engine is the core decision-making component of the proposed OmniGuard system. Rather than generating alerts immediately after every object detection, this module evaluates multiple security conditions before determining whether a detected event represents a genuine threat. This additional verification stage improves system reliability and significantly reduces unnecessary notifications.
+      The Decision Engine combines information obtained from different Artificial Intelligence modules, including object detection results, facial recognition outcomes, Region of Interest (ROI) validation, confidence threshold analysis, Visitor Mode configuration, and duplicate alert prevention. By considering multiple factors simultaneously, the system can distinguish genuine security incidents from normal daily activities.
+      This layered decision-making approach improves surveillance accuracy while minimizing false alarms, making the overall monitoring process more reliable and practical for residential environments.
+2.14.1 Role in OmniGuard
+      The Intelligent Decision Engine serves as the central controller of the proposed OmniGuard system. It receives detection results from the YOLOv8 model and facial recognition module, applies predefined security rules, determines whether a threat exists, records security events in the SQLite database, and initiates Email and SMS notifications whenever a verified threat is identified. Consequently, it acts as the brain of the entire surveillance framework by coordinating all major security operations.
+2.15 Visitor Mode
+      Visitor Mode is an intelligent configuration feature developed to improve the practicality of residential surveillance systems. In daily life, homeowners frequently receive expected visitors such as relatives, neighbors, maintenance personnel, or delivery staff. Treating every visitor as a potential security threat may generate excessive notifications, reducing the effectiveness of the surveillance system.
+      Visitor Mode addresses this challenge by temporarily modifying the system's notification behavior without interrupting object detection or event recording. While monitoring continues normally, duplicate alerts generated during expected visitor activity are filtered according to predefined operational rules. This approach improves user experience by preventing unnecessary interruptions while maintaining continuous surveillance.
+      The flexibility of Visitor Mode allows administrators to enable or disable this feature whenever required through the system dashboard, making the surveillance system adaptable to different residential situations.
+2.15.1 Role in OmniGuard
+      Within the proposed OmniGuard system, Visitor Mode works closely with the Intelligent Decision Engine to suppress repeated Email and SMS notifications generated during expected visitor activity. The system continues detecting persons, fire, and weapons, recording security events, and maintaining surveillance; however, duplicate notifications are filtered according to the configured cooldown period. This feature minimizes alert fatigue while ensuring that genuine security threats continue to generate immediate notifications.
+
+      Fig 2.1: Core Components of the Proposed OmniGuard System
+3 RELATED WORK
+3.1 Literature Review
+      Artificial Intelligence (AI), Computer Vision (CV), and Deep Learning (DL) have significantly transformed modern surveillance systems by enabling automatic analysis of visual information and intelligent threat detection. In recent years, researchers have proposed numerous AI-based surveillance frameworks that utilize object detection models, facial recognition techniques, and edge computing technologies to improve the efficiency of residential and public security systems. Among these approaches, the YOLO family of object detection models has gained widespread popularity due to its ability to provide accurate object localization while maintaining real-time processing performance.
+      Existing research demonstrates considerable progress in solving individual surveillance problems such as human intrusion detection, weapon identification, facial recognition, and fire detection. However, most studies concentrate on only one specific security task and rarely provide an integrated solution capable of addressing multiple threats simultaneously. Moreover, several existing systems depend on cloud-based processing, expensive hardware, or specialized deployment environments, limiting their practical use in affordable residential security applications.
+      To understand the current research landscape and identify existing limitations, a comprehensive literature review was conducted using recent publications related to intelligent surveillance systems. The selected studies focus on object detection, facial recognition, weapon detection, and fire detection using Artificial Intelligence and Deep Learning techniques. Table 3.1 summarizes the selected research papers, their publication year, methodologies, and their relevance to the proposed OmniGuard system.
+      Table 3.1:    Literature Review 
+ Ref.  Research Paperyear Methodology         Key     Contribution     Limitations[1]Real-time Efficiency of YOLOv5 and YOLOv8 in Human Intrusion Detection
+2025Comparison of YOLOv5 and YOLOv8 for human intrusion detectionDemonstrated that YOLOv8 provides higher accuracy and faster inference for real-time intrusion detection.Focused only on person detection. No facial recognition, fire detection, weapon detection, or intelligent alert management.[2]Improved YOLOv8 for Detection of Intruders Using Deep Learning2025Enhanced YOLOv8-based intrusion detectionImproved person detection performance and reduced false detections in surveillance environments.Limited to intrusion detection. No multi-threat analysis or integrated notification mechanism.[3]Real-Time Intelligent Surveillance Using YOLOv8 and DeepFace2025Integration of YOLOv8 with DeepFace facial recognitionCombined object detection with facial recognition for identity verification.Did not support fire detection, weapon detection, intelligent decision-making, or visitor management.[4]Weapon Detection with FMR-CNN and YOLOv82025Hybrid FMR-CNN and YOLOv8 architectureImproved weapon detection accuracy using deep learning techniques.Focused only on weapon detection and lacked complete surveillance functionality.[5]Real-Time Weapon Detection Based on Optimized YOLOv82025Optimized YOLOv8 object detectionAchieved efficient real-time weapon detection with improved inference speed.Did not include person recognition, fire detection, or centralized security management.[6]FCMI-YOLO: Efficient Deep Learning for Fire Detection on Edge Devices2025Edge-based fire detection using FCMI-YOLOProposed an efficient fire detection model suitable for edge devices.Limited to fire detection only and lacked integrated surveillance capabilities.[7]Real-Time Fire Detection on Drones with Edge Computing2024Edge computing-based fire detectionDemonstrated lightweight fire detection using drone-based edge computing.Designed for drone surveillance rather than residential security and did not support multi-threat monitoring.      
+      
+3.2 Review of Existing Studies
+3.2.1  H. Sodhro et al. (2025)
+      H. Sodhro et al. presented a real-time human intrusion detection system to evaluate the performance of YOLOv5 and YOLOv8 object detection models in surveillance applications. The primary objective of the study was to compare the detection accuracy, inference speed, and computational efficiency of both models for identifying unauthorized human intrusions. The proposed framework processed live surveillance footage using deep learning techniques and demonstrated that YOLOv8 achieved superior performance in terms of both detection accuracy and execution speed, making it more suitable for real-time surveillance environments.
+      Although the proposed framework successfully improved human intrusion detection, its functionality was limited to detecting human presence only. The study did not include facial recognition, weapon detection, fire detection, or an intelligent decision-making mechanism for evaluating detected threats. Moreover, notification management and centralized monitoring features were not incorporated into the system. These limitations highlight the need for a comprehensive surveillance solution such as OmniGuard, which integrates multiple AI modules to provide complete residential security.
+3.2.2  IRE Journals (2025)
+      The research published in IRE Journals proposed an enhanced intrusion detection system based on the YOLOv8 object detection model. The study focused on improving the reliability of identifying unauthorized individuals while maintaining real-time processing performance. By optimizing the object detection pipeline, the proposed approach achieved improved localization accuracy and reduced false detections under different surveillance conditions.
+      Despite its promising performance, the proposed system primarily concentrated on intrusion detection and did not address other important security requirements. The framework lacked facial recognition for identity verification, fire detection, weapon detection, intelligent threat assessment, and automated notification services. Furthermore, it did not provide a centralized management interface for monitoring security events. These limitations demonstrate the importance of developing an integrated surveillance framework capable of combining multiple security functionalities within a single platform.
+3.2.3 MDPI Engineering Proceedings (2025)
+      The study published in MDPI Engineering Proceedings introduced a real-time intelligent surveillance framework by integrating YOLOv8 with the DeepFace facial recognition model. The proposed system first detected human subjects using YOLOv8 and subsequently performed facial recognition to verify their identities. This combination enabled automated identification of individuals and improved the effectiveness of surveillance operations by reducing manual intervention.
+      Although the integration of object detection and facial recognition represented a significant advancement, the proposed framework remained limited in terms of overall security functionality. The study did not incorporate fire detection, weapon detection, intelligent decision-making, visitor management, or automated notification mechanisms. Consequently, the proposed OmniGuard system extends this work by integrating multiple threat detection modules and centralized security management into a unified edge-based surveillance platform.
+3.2.4  Scientific Reports (Nature) (2025)
+      The research published in Scientific Reports (Nature) proposed an intelligent weapon detection framework based on a hybrid architecture combining FMR-CNN and YOLOv8. The objective of the study was to improve weapon detection accuracy while minimizing false detections in surveillance environments. Experimental evaluation demonstrated that the hybrid model effectively identified dangerous objects under different environmental conditions and provided reliable real-time performance.
+      Despite its high detection accuracy, the proposed framework focused exclusively on weapon detection and did not provide additional surveillance capabilities such as person identification, facial recognition, fire detection, or centralized threat management. Moreover, the study lacked an integrated notification mechanism for informing users about detected threats. In contrast, OmniGuard incorporates weapon detection as one component of a complete AI-powered surveillance framework capable of managing multiple security events simultaneously.
+3.2.5  WSEAS (2025)
+      The WSEAS study presented an optimized YOLOv8-based weapon detection model developed to improve real-time surveillance performance. The proposed approach focused on increasing detection speed while maintaining reliable identification accuracy for dangerous objects. The optimized architecture demonstrated efficient computational performance, making it suitable for practical surveillance applications requiring rapid threat detection.
+      However, the proposed system addressed only a single security objective and did not support comprehensive surveillance functionality. Features such as facial recognition, fire detection, intelligent decision-making, evidence management, and centralized administration were absent from the framework. These limitations indicate the need for an integrated solution capable of handling multiple security threats within a unified monitoring platform.
+3.2.6 PLOS ONE (2025)
+      The study published in PLOS ONE proposed FCMI-YOLO, an efficient deep learning model for real-time fire detection on edge devices. The primary objective was to achieve accurate fire detection while maintaining low computational complexity, allowing deployment on resource-constrained hardware. Experimental results demonstrated that the proposed model successfully detected fire incidents with high accuracy while supporting efficient edge computing operations.
+      Although the proposed model effectively addressed fire detection, it did not provide additional security functions such as person detection, facial recognition, weapon detection, or intelligent threat evaluation. Furthermore, the framework was designed specifically for fire monitoring rather than comprehensive residential surveillance. The proposed OmniGuard system overcomes these limitations by combining fire detection with multiple AI-based security modules to deliver complete home security.
+      
+3.2.7  MDPI Drones (2024)
+      The research published in MDPI Drones introduced an edge computing-based framework for real-time fire detection using drone surveillance. The study aimed to improve emergency response by processing captured images directly on edge devices instead of relying on cloud computing infrastructure. This approach reduced communication latency and enabled faster identification of fire incidents in remote environments.
+      Despite its successful implementation of edge computing for fire monitoring, the proposed framework was specifically designed for drone-based applications and was not intended for residential surveillance systems. The study did not include person detection, facial recognition, weapon detection, intelligent decision-making, or automated notification services. Unlike this approach, the proposed OmniGuard system integrates multiple AI technologies into a single edge-based platform specifically developed for residential home security.
+3.3 Comparative Analysis
+Table 3.3: Comparison Analytics
+FeatureP1P2P3P4P5P6P7OmniGuardPerson Detection????????Face Recognition????????Fire Detection????????Weapon Detection????????Multi-Threat Detection????????ROI Validation????????Intelligent Decision Engine????????Visitor Mode????????FastAPI Dashboard????????Email Notification????????SMS Notification????????Local SQLite Database????????Edge-Based Processing????????
+
+3.4 	Research Gap
+      The literature review demonstrates that significant progress has been made in the development of AI-based surveillance systems using Deep Learning and Computer Vision techniques. Many existing studies have successfully implemented solutions for specific security tasks, including human intrusion detection, facial recognition, weapon detection, and fire detection. These systems have achieved promising results in terms of detection accuracy and real-time performance. However, most of the reviewed research addresses only a single aspect of intelligent surveillance rather than providing a complete residential security solution.
+      A major limitation observed in the existing studies is the absence of an integrated surveillance framework capable of handling multiple security threats simultaneously. Most systems focus on only one detection task, such as person detection, weapon detection, or fire detection, without combining these functionalities into a unified platform. Similarly, although some studies incorporate facial recognition, they do not include intelligent threat assessment mechanisms that can differentiate between normal daily activities and genuine security incidents.
+      Another important limitation is the lack of intelligent decision-making. Existing surveillance systems generally generate alerts immediately after detecting an object without performing additional verification. As a result, users may receive unnecessary notifications caused by expected visitors, environmental changes, or false detections. Moreover, most existing solutions do not implement Region of Interest (ROI) validation, duplicate alert prevention, or configurable visitor management features that could improve notification accuracy and reduce false alarms.
+      In addition, several existing surveillance frameworks depend on cloud computing infrastructure or specialized hardware, increasing deployment costs and introducing communication delays. Such dependencies reduce the practicality of these systems for residential users who require affordable, reliable, and locally deployed security solutions.
+      To address these research gaps, the proposed OmniGuard system introduces a comprehensive edge-based home security framework that integrates a custom-trained YOLOv8 model for detecting persons, fire, and weapons, CNN-based facial recognition for authorized user verification, ROI-based validation, an Intelligent Decision Engine for threat assessment, Visitor Mode for intelligent notification management, and a FastAPI-based web dashboard for centralized system administration. Detection records and evidence are securely maintained in a local SQLite database, while verified threats automatically trigger Email and SMS notifications. By integrating these components into a single platform, OmniGuard provides a practical, scalable, and cost-effective solution for modern residential surveillance.
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+4 SYSTEM DESIGN
+4.1 Use Case Diagram
+
+Fig 4.1 Use Case
+4.2 Descriptive Use cases
+      In accordance with the institutional guidelines specified in the thesis template, each core use case identified within the functional framework is structurally documented using the standard tabular format detailing the pre-conditions, post-conditions, basic execution paths, and alternative exception flows. 
+4.2.1 Sample Template for Descriptive Use Case Login
+      Table 4.1: Login Use case
+Use Case NameLogin PDFParticipating ActorAdmin (Home Owner)GoalTo successfully log in the Admin and grant access to the system management console. PreconditionNo other admin session is active locally, and the FastAPI login endpoint is loaded. Post ConditionAdmin will be logged in successfully and redirected to the central index dashboard. Basic FlowUser ActionsSystem Response1. User selects login page 1. System returns login page 2. User enters username and password and clicks on login button 2. System validates details against the SQLite database and successfully logs in the user Alternative FlowUser ActionsSystem Response1. 1. User enters incorrect credential parameters 1. 1. System would display invalid information message and retain login state 4.2.2  Descriptive Use Case for Live Video Monitoring
+      Table 4.2: Live Video Monitoring Use Case
+Use Case NameLive Video MonitoringParticipating ActorAdmin (Home Owner), Android Camera (IP Webcam Stream)GoalTo continuously view real-time processed frames integrated with multi-threat annotations and identity overlays.PreconditionAdmin session is verified, and the Android IP Webcam client is streaming over HTTP.Post ConditionSystem continuously serves an active annotated stream onto the UI canvas element.Basic FlowUser ActionsSystem Response1. Admin selects the live viewport section on the dashboard console.1. System triggers OpenCV to pull the raw MJPEG stream array block from the input camera node.2. System isolates the configured Region of Interest (ROI) mask coordinates.3. System processes the target image boundaries via YOLOv8n to identify Person, Fire, or Weapon signals.4. System renders the active boundary boxes and streaming metadata onto the user interface.Alternative FlowUser ActionsSystem Response1. The local network connection times out or hardware drop occurs.1. System logs the frame processing error, flags a "Stream Disconnected" exception toast, and halts downstream deep learning processes.4.2.3 Descriptive Use Case for Configuring System Parameters
+      Table 4.3 details the toggle modifications of execution metrics including the dynamic adjustments for Visitor Mode. 
+      Table 4.3: Toggle Dynamic Operational Parameters Use Case
+Use Case NameToggle Dynamic Operational Parameters (Visitor Mode Configuration)Participating ActorAdmin (Home Owner)GoalTo alter specific runtime configuration variables such as sliding notification cooldown layers.PreconditionAdmin is cleared via authorization checks and navigating the main global settings panel.Post ConditionThe Decision Engine instantly re-configures threat evaluation rules based on status changes.Basic FlowUser ActionsSystem Response1. Admin modifies the specific configuration slider or toggles the Visitor Mode switch flag to ON.1. System catches the operational setting update and commits changes to backend memory.2. System applies the sliding time window constraint to filter out duplicate Twilio SMS/Email notification broadcasts.Alternative FlowUser ActionsSystem Response1. Admin sets Visitor Mode back to the OFF state.1. System flags the setting transformation instantly, dropping the notification filtering cooldown to restore instant priority alert operations.4.2.4 Descriptive Use Case for Performing Transactional Audit
+      Table 4.4 outlines the operational tracking methods for investigating stored logs and evidence directories. 
+Table 4.4: Perform Transactional Audit Use Case
+Use Case NamePerform Transactional Audit (View Detection & Alert History)Participating ActorAdmin (Home Owner)GoalTo query historical transactional tables and forensic image stores captured during security incidents.PreconditionAdmin is logged into the system portal.Post ConditionSystem delivers organized historical entries derived from localized SQLite tables.Basic FlowUser ActionsSystem Response1. Admin requests the historic analytical data logs page via the navigation dashboard menu.1. System establishes a connection to local SQLite database engines.2. System processes relational listings containing specific detection signatures, timestamps, confidence parameters, and path arrays.3. System organizes logs cleanly into datatable structures on the UI.Alternative FlowUser ActionsSystem Response1. Admin applies a query filter over a timeframe containing zero entries.1. System structural bounds remain functional, rendering an empty state display reading "No security log records found for the requested filter criteria."
+
+
+
+
+
+
+
+
+
+
+4.3 Software Architecture Diagram
+
+Fig 4.3  Software Architecture Diagram
+
+
+4.4 Entity Relationship Diagram
+
+
+Fig 4.4  Entity Relationship Diagram
+4.5 Activity Diagrams
+4.5.1 Real-time AI Inference Pipeline Flow 
+
+Fig 4.5.1 Real-time AI Inference Pipeline Flow
+4.5.2 Decision Core and Visitor Logic
+    
+      Fig 4.5.2  Decision Core and Visitor Logic
+4.6 Class Diagram
+
+Fig 4.6 Class Diagram
+4.7 Sequence Diagrams
+4.7.1 OmniGuard Multi-Threat Detection and Action Sequence TimeLine
+
+Fig 4.7.1  OmniGuard Multi-Threat Detection and Action Sequence TimeLine
+4.7.2 Admin Authentication and Session Management Sequence 
+
+
+Fig 4.7.2  Admin Authentication and Session Management Sequence 
+  REFERENCES
+      [1] A. H. Sodhro, S. Kannam, and M. Jensen, "Real-Time Efficiency of YOLOv5 and YOLOv8 in Human Intrusion Detection Across Diverse Environments and Recommendation," Internet of Things, Elsevier, vol. 33, 2025.
+      [2] A. O. Ogundokun, "Improved YOLOv8 for Detection of Intruders Using Deep Learning Techniques," IRE Journals, vol. 9, no. 2, 2025.
+      [3] U. Ihsan, F. Ashfaq, F. A. Wicaksana, et al., "A Real-Time Intelligent Surveillance System Using YOLOv8 and DeepFace," Engineering Proceedings, MDPI, 2025.
+      [4] P. Shanthi and V. Manjula, "Weapon Detection with FMR-CNN and YOLOv8 for Enhanced Crime Prevention and Security," Scientific Reports, Nature Portfolio, vol. 15, 2025.
+      [5] N. Boonsim, "Real-Time Weapon Detection Based on Optimized YOLOv8," WSEAS Transactions on Systems, 2025.
+      [6] J. Lu, Y. Zheng, L. Guan, B. Lin, W. Shi, J. Zhang, et al., "FCMI-YOLO: An Efficient Deep Learning-Based Algorithm for Real-Time Fire Detection on Edge Devices," PLOS ONE, vol. 20, no. 8, 2025.
+            [7] "Real-Time Fire Detection on Drones with Edge Computing," Drones, MDPI, vol. 8, no. 9, 2024.
+      
+      
+
+
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      i
+      
+      

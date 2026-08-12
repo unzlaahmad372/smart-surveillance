@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Environment
+.env
+
+# Data
+data/omniguard.db
+evidence/
+logs/
+
+# Models (large files)
+models/*.pt
+
+# IDE
+.vscode/
+.idea/

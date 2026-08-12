@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Alerts{% endblock %}
+{% block content %}
+<div class="card">
+    <h2>Alert History</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Type</th>
+                <th>Message</th>
+                <th>Sent Via</th>
+                <th>Time</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for a in alerts %}
+            <tr>
+                <td>{{ a.id }}</td>
+                <td><span class="alert-badge badge-{{ 'critical' if 'fire' in a.alert_type or 'weapon' in a.alert_type else 'high' }}">{{ a.alert_type }}</span></td>
+                <td>{{ a.message }}</td>
+                <td>{{ a.sent_via }}</td>
+                <td>{{ a.sent_at }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% if not alerts %}
+    <p style="color: #aaa; margin-top: 15px;">No alert records found.</p>
+    {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="card">
+    <h2>Welcome, {{ user }}</h2>
+    <p style="margin-top: 10px; color: #aaa;">OmniGuard Intelligent Home Security System is active.</p>
+</div>
+
+<div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px;">
+    <div class="card" style="text-align: center;">
+        <h3 style="color: #00d4ff;">📹</h3>
+        <p>Live Monitoring</p>
+        <a href="/live" class="btn" style="display: inline-block; margin-top: 10px;">View Feed</a>
+    </div>
+    <div class="card" style="text-align: center;">
+        <h3 style="color: #00d4ff;">🔍</h3>
+        <p>Detection History</p>
+        <a href="/detections" class="btn" style="display: inline-block; margin-top: 10px;">View Logs</a>
+    </div>
+    <div class="card" style="text-align: center;">
+        <h3 style="color: #00d4ff;">⚠️</h3>
+        <p>Alert History</p>
+        <a href="/alerts" class="btn" style="display: inline-block; margin-top: 10px;">View Alerts</a>
+    </div>
+</div>
+{% endblock %}
