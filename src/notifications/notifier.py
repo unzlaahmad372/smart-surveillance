@@ -85,18 +85,13 @@ class SMSNotifier:
 class NotificationManager:
     """Unified notification handler."""
 
-    def __init__(self):
-        self.email = EmailNotifier()
-        self.sms = SMSNotifier()
-
     def notify(self, subject: str, body: str, evidence_path: str = None):
-        """Send alert via all configured channels."""
+        """Send alert via all configured channels.
+        Fresh instances are created each call so credential updates take effect immediately.
+        """
         sent_via = []
-
-        if self.email.send(subject, body, evidence_path):
+        if EmailNotifier().send(subject, body, evidence_path):
             sent_via.append("email")
-
-        if self.sms.send(f"{subject} - {body}"):
+        if SMSNotifier().send(f"{subject} - {body}"):
             sent_via.append("sms")
-
         return sent_via

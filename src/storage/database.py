@@ -2,7 +2,6 @@
 
 import sqlite3
 import uuid
-from datetime import datetime
 from pathlib import Path
 
 DB_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "omniguard.db"
@@ -10,8 +9,10 @@ DB_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "omniguard.db
 
 def get_connection():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DB_PATH))
+    conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
     return conn
 
 
@@ -75,6 +76,27 @@ def init_db():
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS activity_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            action TEXT NOT NULL,
+            detail TEXT,
+            ip_address TEXT,
+            timestamp TEXT DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS recordings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            filename TEXT NOT NULL,
+            filepath TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            detection_id INTEGER,
+            size_bytes INTEGER DEFAULT 0,
+            duration_seconds REAL DEFAULT 0,
+            started_at TEXT DEFAULT (datetime('now')),
+            FOREIGN KEY (detection_id) REFERENCES detections(id)
+        );
     """)
     conn.commit()
     conn.close()
@@ -99,6 +121,27 @@ def get_admin(username: str):
     ).fetchone()
     conn.close()
     return row
+
+
+def get_all_admins():
+    conn = get_connection()
+    rows = conn.execute("SELECT id, username, created_at FROM admins ORDER BY id").fetchall()
+    conn.close()
+    return rows
+
+
+def delete_admin(admin_id: int):
+    conn = get_connection()
+    conn.execute("DELETE FROM admins WHERE id = ?", (admin_id,))
+    conn.commit()
+    conn.close()
+
+
+def update_admin_password(username: str, new_hash: str):
+    conn = get_connection()
+    conn.execute("UPDATE admins SET password_hash = ? WHERE username = ?", (new_hash, username))
+    conn.commit()
+    conn.close()
 
 
 # --- Authorized Users Operations ---
@@ -209,7 +252,54 @@ def get_detection_stats():
     return stats
 
 
+def get_detections_by_hour():
+    """Returns detection counts per hour for the last 24 hours."""
+    conn = get_connection()
+    rows = conn.execute("""
+        SELECT strftime('%H', timestamp) as hour, COUNT(*) as count
+        FROM detections
+        WHERE timestamp >= datetime('now', '-24 hours')
+        GROUP BY hour ORDER BY hour
+    """).fetchall()
+    conn.close()
+    # Fill all 24 hours
+    data = {str(i).zfill(2): 0 for i in range(24)}
+    for row in rows:
+        data[row["hour"]] = row["count"]
+    return data
+
+
 # --- Alert Operations ---
+
+def delete_detection(detection_id: int):
+    conn = get_connection()
+    conn.execute("DELETE FROM alerts WHERE detection_id = ?", (detection_id,))
+    conn.execute("DELETE FROM detections WHERE id = ?", (detection_id,))
+    conn.commit()
+    conn.close()
+
+
+def delete_all_detections():
+    conn = get_connection()
+    conn.execute("DELETE FROM alerts")
+    conn.execute("DELETE FROM detections")
+    conn.commit()
+    conn.close()
+
+
+def delete_alert(alert_id: int):
+    conn = get_connection()
+    conn.execute("DELETE FROM alerts WHERE id = ?", (alert_id,))
+    conn.commit()
+    conn.close()
+
+
+def delete_all_alerts():
+    conn = get_connection()
+    conn.execute("DELETE FROM alerts")
+    conn.commit()
+    conn.close()
+
 
 def log_alert(detection_id: int, alert_type: str, severity: str, message: str, sent_via: str):
     conn = get_connection()
@@ -247,3 +337,120 @@ def get_setting(key: str, default: str = None):
     row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
     conn.close()
     return row["value"] if row else default
+
+
+# --- Activity Log ---
+
+def log_activity(username: str, action: str, detail: str = None, ip_address: str = None):
+    conn = get_connection()
+    conn.execute(
+        "INSERT INTO activity_log (username, action, detail, ip_address) VALUES (?, ?, ?, ?)",
+        (username, action, detail, ip_address),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_activity_log(limit: int = 100):
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM activity_log ORDER BY timestamp DESC LIMIT ?", (limit,)
+    ).fetchall()
+    conn.close()
+    return rows
+
+
+# --- Alert Acknowledgement ---
+
+def acknowledge_alert(alert_id: int):
+    conn = get_connection()
+    conn.execute("UPDATE alerts SET acknowledged = 1 WHERE id = ?", (alert_id,))
+    conn.commit()
+    conn.close()
+
+
+def get_unacknowledged_count():
+    conn = get_connection()
+    count = conn.execute("SELECT COUNT(*) FROM alerts WHERE acknowledged = 0").fetchone()[0]
+    conn.close()
+    return count
+
+
+# --- Evidence Cleanup ---
+
+def get_evidence_files():
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT id, evidence_path, timestamp FROM detections WHERE evidence_path IS NOT NULL ORDER BY timestamp DESC"
+    ).fetchall()
+    conn.close()
+    return rows
+
+
+def clear_evidence_path(detection_id: int):
+    conn = get_connection()
+    conn.execute("UPDATE detections SET evidence_path = NULL WHERE id = ?", (detection_id,))
+    conn.commit()
+    conn.close()
+
+
+# --- Recording Operations ---
+
+def log_recording(filename: str, filepath: str, mode: str,
+                  detection_id: int = None, size_bytes: int = 0, duration_seconds: float = 0):
+    conn = get_connection()
+    conn.execute(
+        """INSERT INTO recordings (filename, filepath, mode, detection_id, size_bytes, duration_seconds)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (filename, filepath, mode, detection_id, size_bytes, duration_seconds),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_recordings(limit: int = 100, mode: str = None):
+    conn = get_connection()
+    query = "SELECT * FROM recordings"
+    params = []
+    if mode:
+        query += " WHERE mode = ?"
+        params.append(mode)
+    query += " ORDER BY started_at DESC LIMIT ?"
+    params.append(limit)
+    rows = conn.execute(query, params).fetchall()
+    conn.close()
+    return rows
+
+
+def delete_recording(recording_id: int):
+    conn = get_connection()
+    row = conn.execute("SELECT filepath FROM recordings WHERE id = ?", (recording_id,)).fetchone()
+    if row:
+        Path(row["filepath"]).unlink(missing_ok=True)
+    conn.execute("DELETE FROM recordings WHERE id = ?", (recording_id,))
+    conn.commit()
+    conn.close()
+
+
+def get_recording_stats():
+    conn = get_connection()
+    total = conn.execute("SELECT COUNT(*), SUM(size_bytes) FROM recordings").fetchone()
+    conn.close()
+    return {"count": total[0] or 0, "total_bytes": total[1] or 0}
+
+
+# --- Backup / Restore ---
+
+def backup_db(dest_path: Path):
+    """Hot-copy the live database to dest_path using SQLite backup API."""
+    src = get_connection()
+    dst = sqlite3.connect(str(dest_path))
+    src.backup(dst)
+    dst.close()
+    src.close()
+
+
+def restore_db(src_path: Path):
+    """Replace the live database with src_path."""
+    import shutil
+    shutil.copy2(str(src_path), str(DB_PATH))

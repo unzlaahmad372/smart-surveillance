@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Evidence Manager{% endblock %}
+{% block title_display %}Evidence Manager{% endblock %}
+{% block content %}
+
+<div class="card">
+  <div class="section-header">
+    <div>
+      <div class="section-title">Evidence Files</div>
+      <div class="section-sub">{{ total_count }} files · {{ total_size_mb }} MB on disk</div>
+    </div>
+    <button onclick="confirmDelete('/evidence/clear-all')" class="btn btn-danger btn-sm">Clear All</button>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Preview</th>
+          <th>Filename</th>
+          <th>Size</th>
+          <th>Timestamp</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in files %}
+        <tr>
+          <td>
+            {% if f.filename %}
+            <a href="/evidence/{{ f.filename }}" target="_blank">
+              <img src="/evidence/{{ f.filename }}" style="height:36px; border-radius:4px; border:1px solid var(--border-subtle);">
+            </a>
+            {% else %}—{% endif %}
+          </td>
+          <td class="font-mono text-secondary" style="font-size:0.78rem;">{{ f.filename or '—' }}</td>
+          <td class="text-muted text-sm">{{ f.size_kb }} KB</td>
+          <td class="text-muted font-mono" style="font-size:0.75rem;">{{ f.timestamp[:16] if f.timestamp else '—' }}</td>
+          <td>
+            <button onclick="confirmDelete('/evidence/delete/{{ f.id }}')"
+                    style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:0.9rem;padding:4px;"
+                    title="Delete">✕</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if not files %}
+  <div class="empty-state">
+    <div class="empty-state-icon">◫</div>
+    <p>No evidence files stored</p>
+  </div>
+  {% endif %}
+</div>
+
+<!-- Delete Modal -->
+<div class="modal-overlay" id="deleteModal">
+  <div class="modal">
+    <div class="modal-title text-red">Confirm Delete</div>
+    <div class="modal-sub">Enter your admin password to confirm.</div>
+    <form id="deleteForm" method="post">
+      <div class="form-group">
+        <label class="form-label">Admin Password</label>
+        <input type="password" name="admin_password" class="form-control" placeholder="••••••••" required>
+      </div>
+      <div class="modal-actions">
+        <button type="submit" class="btn btn-danger">Delete</button>
+        <button type="button" onclick="closeModal('deleteModal')" class="btn btn-secondary">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function confirmDelete(action) {
+  document.getElementById('deleteForm').action = action;
+  document.getElementById('deleteForm').querySelector('input[type=password]').value = '';
+  openModal('deleteModal');
+  setTimeout(() => document.getElementById('deleteForm').querySelector('input').focus(), 100);
+}
+</script>
+{% endblock %}

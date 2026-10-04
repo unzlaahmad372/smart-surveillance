@@ -8,7 +8,10 @@ camera:
 
 detection:
   model_path: "models/omniguard_yolov8.pt"
+  fire_model_path: "models/fire_detector.pt"
+  weapon_model_path: "models/weapon_detector.pt"
   confidence_threshold: 0.5
+  detect_every: 3  # Run inference every N frames (higher = faster stream, less frequent detection)
   classes:
     - person
     - fire
@@ -52,7 +55,27 @@ storage:
   database: "data/omniguard.db"
   evidence_dir: "evidence"
 
+backup:
+  enabled: true
+  interval_hours: 6
+  keep_last: 7
+  backup_dir: "data/backups"
+
+recording:
+  mode: "off"              # off | continuous | event
+  recordings_dir: "data/recordings"
+  segment_minutes: 10      # continuous segment length
+  retention_days: 30       # max age before pruning
+  pre_event_seconds: 10    # circular buffer before trigger
+  post_event_seconds: 20   # record this long after trigger
+  disk_warning_threshold: 0.90  # warn when disk is >90% full
+
 dashboard:
-  host: "127.0.0.1"
+  host: "0.0.0.0"
   port: 8000
   secret_key: ""  # Set in .env
+
+ssl:
+  enabled: false
+  cert_file: "certs/cert.pem"
+  key_file: "certs/key.pem"

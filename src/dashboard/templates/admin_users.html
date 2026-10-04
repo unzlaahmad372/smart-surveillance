@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Admin Accounts{% endblock %}
+{% block title_display %}Admin Accounts{% endblock %}
+{% block content %}
+
+<!-- Accounts Table -->
+<div class="card mb-6">
+  <div class="section-header">
+    <div class="section-title">Admin Accounts</div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>ID</th><th>Username</th><th>Created</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for a in admins %}
+        <tr>
+          <td class="text-muted font-mono">{{ a.id }}</td>
+          <td style="color:var(--text-primary); font-weight:500;">
+            <div class="flex items-center gap-2">
+              <div style="width:28px;height:28px;background:linear-gradient(135deg,var(--accent-cyan),#0066ff);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:0.7rem;font-weight:700;color:#fff;">
+                {{ a.username[0].upper() }}
+              </div>
+              {{ a.username }}
+            </div>
+          </td>
+          <td class="text-muted font-mono" style="font-size:0.75rem;">{{ a.created_at[:10] if a.created_at else '—' }}</td>
+          <td>
+            {% if admins|length > 1 %}
+            <button onclick="showDeleteModal({{ a.id }}, '{{ a.username }}')" class="btn btn-danger btn-sm">Delete</button>
+            {% else %}
+            <span class="text-muted text-xs">Last account</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="grid-2">
+  <!-- Add Account -->
+  <div class="card">
+    <div class="section-header"><div class="section-title">Add Admin Account</div></div>
+    <form method="post" action="/admin-users/add">
+      <div class="form-group">
+        <label class="form-label">New Username</label>
+        <input type="text" name="new_username" class="form-control" placeholder="username" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">New Password</label>
+        <input type="password" name="new_password" class="form-control" placeholder="Min 8 characters" required minlength="8">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Your Admin Password</label>
+        <input type="password" name="admin_password" class="form-control" placeholder="Confirm your password" required>
+      </div>
+      <button type="submit" class="btn btn-primary btn-block">Add Account</button>
+    </form>
+  </div>
+
+  <!-- Change Password -->
+  <div class="card">
+    <div class="section-header"><div class="section-title">Change Your Password</div></div>
+    <form method="post" action="/admin-users/change-password">
+      <div class="form-group">
+        <label class="form-label">Current Password</label>
+        <input type="password" name="current_password" class="form-control" placeholder="••••••••" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">New Password</label>
+        <input type="password" name="new_password" class="form-control" placeholder="Min 8 characters" required minlength="8">
+      </div>
+      <button type="submit" class="btn btn-primary btn-block">Update Password</button>
+    </form>
+  </div>
+</div>
+
+<!-- Delete Modal -->
+<div class="modal-overlay" id="deleteModal">
+  <div class="modal">
+    <div class="modal-title text-red">Delete Admin Account</div>
+    <div class="modal-sub">Delete <strong id="deleteUsername" style="color:var(--text-primary);"></strong>? This cannot be undone.</div>
+    <form id="deleteForm" method="post">
+      <div class="form-group">
+        <label class="form-label">Your Admin Password</label>
+        <input type="password" name="admin_password" class="form-control" placeholder="••••••••" required>
+      </div>
+      <div class="modal-actions">
+        <button type="submit" class="btn btn-danger">Delete</button>
+        <button type="button" onclick="closeModal('deleteModal')" class="btn btn-secondary">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function showDeleteModal(id, username) {
+  document.getElementById('deleteUsername').textContent = username;
+  document.getElementById('deleteForm').action = '/admin-users/delete/' + id;
+  document.getElementById('deleteForm').querySelector('input[type=password]').value = '';
+  openModal('deleteModal');
+}
+</script>
+{% endblock %}

@@ -1,9 +1,17 @@
-"""Camera module for OmniGuard - Video stream capture."""
+"""Camera module for OmniGuard - Video stream capture with reconnect support."""
 
 import cv2
+import time
+import threading
 import logging
 
 logger = logging.getLogger(__name__)
+
+RECONNECT_DELAY = 5
+STREAM_FPS = 20
+STREAM_WIDTH = 640
+STREAM_HEIGHT = 360
+JPEG_QUALITY = 75
 
 
 class Camera:
@@ -12,43 +20,126 @@ class Camera:
         self.width = width
         self.height = height
         self.cap = None
+        self.connected = False
+
+        # Raw full-res frame — written by capture thread, read by detection
+        self._raw_frame = None
+        self._raw_lock = threading.Lock()
+
+        # Pre-encoded JPEG bytes — written by stream thread, served by /video_feed
+        self._jpeg_bytes = None
+        self._jpeg_lock = threading.Lock()
+
+        # Latest annotated frame — written by detection pipeline
+        self.latest_frame = None
+        self._annotated_lock = threading.Lock()
+
+        self._stop_event = threading.Event()
 
     def start(self):
-        """Start the camera stream."""
+        self._open()
+        threading.Thread(target=self._capture_loop, daemon=True, name="cam-capture").start()
+        threading.Thread(target=self._stream_encode_loop, daemon=True, name="cam-encoder").start()
+
+    def _open(self):
+        if self.cap:
+            self.cap.release()
         self.cap = cv2.VideoCapture(self.source)
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-
+        # Minimize internal buffer so we always get the latest frame
+        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         if not self.cap.isOpened():
-            logger.error("Failed to open camera source: %s", self.source)
+            self.connected = False
             raise ConnectionError(f"Cannot open camera: {self.source}")
-
+        self.connected = True
         logger.info("Camera started (source=%s, %dx%d)", self.source, self.width, self.height)
 
+    def _capture_loop(self):
+        """Thread 1: Grab frames as fast as possible into _raw_frame."""
+        while not self._stop_event.is_set():
+            if not self.cap or not self.cap.isOpened():
+                self._try_reconnect()
+                continue
+            ret, frame = self.cap.read()
+            if not ret:
+                self.connected = False
+                logger.warning("Camera read failed — reconnecting in %ds.", RECONNECT_DELAY)
+                self._try_reconnect()
+                continue
+            with self._raw_lock:
+                self._raw_frame = frame
+            self.connected = True
+            time.sleep(0.001)  # yield to other threads, prevent 100% CPU
+
+    def _stream_encode_loop(self):
+        """Thread 2: Encode annotated (or raw) frame to JPEG at STREAM_FPS.
+
+        This is the ONLY place JPEG encoding happens. /video_feed just reads
+        the pre-encoded bytes — zero encoding on the request path.
+        """
+        interval = 1.0 / STREAM_FPS
+        while not self._stop_event.is_set():
+            t = time.perf_counter()
+
+            # Prefer annotated frame, fall back to raw
+            with self._annotated_lock:
+                frame = self.latest_frame
+            if frame is None:
+                with self._raw_lock:
+                    frame = self._raw_frame
+            if frame is None:
+                time.sleep(0.02)
+                continue
+
+            small = cv2.resize(frame, (STREAM_WIDTH, STREAM_HEIGHT))
+            ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+            if ok:
+                with self._jpeg_lock:
+                    self._jpeg_bytes = buf.tobytes()
+
+            elapsed = time.perf_counter() - t
+            sleep = interval - elapsed
+            if sleep > 0:
+                time.sleep(sleep)
+
     def read_frame(self):
-        """Read a single frame. Returns frame or None."""
-        if self.cap is None or not self.cap.isOpened():
-            return None
-        ret, frame = self.cap.read()
-        return frame if ret else None
+        """Return latest raw frame (non-blocking, instant)."""
+        with self._raw_lock:
+            return self._raw_frame.copy() if self._raw_frame is not None else None
+
+    def set_annotated_frame(self, frame):
+        """Called by detection pipeline to update the displayed frame."""
+        with self._annotated_lock:
+            self.latest_frame = frame
 
     def generate_frames(self):
-        """Generator that yields JPEG-encoded frames (for streaming)."""
+        """Generator for MJPEG stream — serves pre-encoded bytes, no work done here."""
         while True:
-            frame = self.read_frame()
-            if frame is None:
-                break
-            _, buffer = cv2.imencode(".jpg", frame)
+            with self._jpeg_lock:
+                data = self._jpeg_bytes
+            if data is None:
+                time.sleep(0.02)
+                continue
             yield (
                 b"--frame\r\n"
-                b"Content-Type: image/jpeg\r\n\r\n" + buffer.tobytes() + b"\r\n"
+                b"Content-Type: image/jpeg\r\n\r\n" + data + b"\r\n"
             )
+            time.sleep(1.0 / STREAM_FPS)
+
+    def _try_reconnect(self):
+        time.sleep(RECONNECT_DELAY)
+        try:
+            self._open()
+        except ConnectionError:
+            logger.warning("Reconnect failed. Will retry.")
 
     def stop(self):
-        """Release the camera."""
+        self._stop_event.set()
         if self.cap:
             self.cap.release()
-            logger.info("Camera stopped.")
+        self.connected = False
+        logger.info("Camera stopped.")
 
     @property
     def is_opened(self):

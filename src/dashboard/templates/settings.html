@@ -1,21 +1,184 @@
 {% extends "base.html" %}
 {% block title %}Settings{% endblock %}
+{% block title_display %}Settings{% endblock %}
 {% block content %}
-<div class="card">
-    <h2>System Settings</h2>
-    <form method="post" action="/settings/update" style="margin-top: 20px; max-width: 500px;">
-        <div style="margin-bottom: 20px;">
-            <label style="color: #aaa;">Visitor Mode</label>
-            <select name="visitor_mode">
-                <option value="off" {% if visitor_mode == "off" %}selected{% endif %}>OFF - Instant Alerts</option>
-                <option value="on" {% if visitor_mode == "on" %}selected{% endif %}>ON - Extended Cooldown</option>
-            </select>
+
+<form method="post" action="/settings/update">
+<div class="grid-2" style="align-items:start;">
+
+  <!-- Left -->
+  <div style="display:flex;flex-direction:column;gap:16px;">
+
+    <div class="card">
+      <div class="section-header"><div class="section-title">System</div></div>
+      <div class="form-group">
+        <label class="form-label">Visitor Mode</label>
+        <select name="visitor_mode" class="form-control">
+          <option value="off" {% if visitor_mode=="off" %}selected{% endif %}>OFF — Full Alerting</option>
+          <option value="on"  {% if visitor_mode=="on"  %}selected{% endif %}>ON — Suppress Unknown Person Alerts</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Detection Confidence Threshold</label>
+        <input type="number" name="confidence" class="form-control" value="{{ confidence }}" min="0.1" max="1.0" step="0.05">
+        <div class="text-xs text-muted mt-1">Detections below this score are ignored (0.1–1.0)</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-header"><div class="section-title">Email Notifications</div></div>
+      <div class="form-group">
+        <label class="form-label">SMTP Server</label>
+        <input type="text" name="smtp_server" class="form-control" value="{{ smtp_server }}" placeholder="smtp.gmail.com">
+      </div>
+      <div class="form-group">
+        <label class="form-label">SMTP Port</label>
+        <input type="number" name="smtp_port" class="form-control" value="{{ smtp_port }}" placeholder="587">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Username (sender email)</label>
+        <input type="email" name="smtp_username" class="form-control" value="{{ smtp_username }}" placeholder="you@gmail.com">
+      </div>
+      <div class="form-group">
+        <label class="form-label">App Password</label>
+        <input type="password" name="smtp_password" class="form-control" value="{{ smtp_password }}" placeholder="••••••••">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Recipient Email</label>
+        <input type="email" name="email_recipient" class="form-control" value="{{ email_recipient }}" placeholder="alerts@example.com">
+      </div>
+      {% if smtp_username and email_recipient %}
+      <div class="badge badge-secure" style="margin-bottom:12px;">✓ Configured</div>
+      {% else %}
+      <div class="text-xs text-muted" style="margin-bottom:12px;">Not configured — email alerts disabled</div>
+      {% endif %}
+      <button type="button" onclick="testNotif('/settings/test_email','emailResult')" class="btn btn-ghost btn-sm">Send Test Email</button>
+      <span id="emailResult" class="text-sm" style="margin-left:8px;"></span>
+    </div>
+  </div>
+
+  <!-- Right -->
+  <div style="display:flex;flex-direction:column;gap:16px;">
+
+    <div class="card">
+      <div class="section-header"><div class="section-title">SMS Notifications</div></div>
+      <div class="form-group">
+        <label class="form-label">Twilio Account SID</label>
+        <input type="text" name="twilio_sid" class="form-control" value="{{ twilio_sid }}" placeholder="ACxxxxxxxxxxxxxxxx">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Auth Token</label>
+        <input type="password" name="twilio_token" class="form-control" value="{{ twilio_token }}" placeholder="••••••••">
+      </div>
+      <div class="form-group">
+        <label class="form-label">From Number</label>
+        <input type="text" name="twilio_from" class="form-control" value="{{ twilio_from }}" placeholder="+12345678900">
+      </div>
+      <div class="form-group">
+        <label class="form-label">To Number</label>
+        <input type="text" name="twilio_to" class="form-control" value="{{ twilio_to }}" placeholder="+447911123456">
+      </div>
+      {% if twilio_sid and twilio_to %}
+      <div class="badge badge-secure" style="margin-bottom:12px;">✓ Configured</div>
+      {% else %}
+      <div class="text-xs text-muted" style="margin-bottom:12px;">Not configured — SMS alerts disabled</div>
+      {% endif %}
+      <button type="button" onclick="testNotif('/settings/test_sms','smsResult')" class="btn btn-ghost btn-sm">Send Test SMS</button>
+      <span id="smsResult" class="text-sm" style="margin-left:8px;"></span>
+    </div>
+
+    <div class="card">
+      <div class="section-header"><div class="section-title">System Info</div></div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div class="flex justify-between">
+          <span class="text-xs text-muted">Detection Model</span>
+          <span class="text-xs font-mono text-secondary" style="max-width:200px;text-align:right;word-break:break-all;">{{ model_info }}</span>
         </div>
-        <div style="margin-bottom: 20px;">
-            <label style="color: #aaa;">Confidence Threshold</label>
-            <input type="number" name="confidence" value="{{ confidence }}" min="0.1" max="1.0" step="0.05">
+        <div class="flex justify-between">
+          <span class="text-xs text-muted">Visitor Mode</span>
+          <span class="text-xs {% if visitor_mode=='on' %}text-amber{% else %}text-green{% endif %}">{{ visitor_mode | upper }}</span>
         </div>
-        <button type="submit" class="btn">Save Settings</button>
-    </form>
+        <div class="flex justify-between">
+          <span class="text-xs text-muted">Confidence</span>
+          <span class="text-xs font-mono">{{ confidence }}</span>
+        </div>
+        {% if roi_enabled and roi_coords %}
+        <div class="flex justify-between">
+          <span class="text-xs text-muted">ROI</span>
+          <span class="text-xs text-green">Active ({{ roi_coords[0] }},{{ roi_coords[1] }}) → ({{ roi_coords[2] }},{{ roi_coords[3] }})</span>
+        </div>
+        {% else %}
+        <div class="flex justify-between">
+          <span class="text-xs text-muted">ROI</span>
+          <span class="text-xs text-muted">Disabled</span>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
 </div>
+
+<div style="margin-top:16px;">
+  <button type="submit" class="btn btn-primary btn-lg">Save All Settings</button>
+</div>
+</form>
+
+<!-- Camera Source -->
+<div class="card" style="margin-top:16px;">
+  <div class="section-header"><div class="section-title">Camera Source</div></div>
+  <form method="post" action="/settings/camera" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
+    <div style="flex:1;min-width:200px;">
+      <label class="form-label">Source</label>
+      <input type="text" name="camera_source" class="form-control" value="{{ camera_source }}" placeholder="0 or http://192.168.x.x:8080/video">
+    </div>
+    <button type="submit" class="btn btn-secondary">Apply</button>
+  </form>
+</div>
+
+<!-- Admin Tools -->
+<div class="card" style="margin-top:16px;">
+  <div class="section-header"><div class="section-title">Admin Tools</div></div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
+    <a href="/activity"         class="btn btn-ghost btn-sm">◷ Activity Log</a>
+    <a href="/evidence-manager" class="btn btn-ghost btn-sm">◫ Evidence Manager</a>
+    <a href="/roi-editor"       class="btn btn-ghost btn-sm">◌ ROI Editor</a>
+    <a href="/detections/export"class="btn btn-ghost btn-sm">⬇ Export CSV</a>
+    <a href="/admin/backup"     class="btn btn-ghost btn-sm">💾 Download Backup</a>
+    <a href="/admin-users"      class="btn btn-ghost btn-sm">◎ Manage Admins</a>
+  </div>
+
+  <details>
+    <summary style="cursor:pointer;color:var(--accent-red);font-size:0.85rem;font-weight:600;">⚠ Restore Database from Backup</summary>
+    <form method="post" action="/admin/restore" enctype="multipart/form-data"
+          style="margin-top:14px;max-width:400px;display:flex;flex-direction:column;gap:10px;"
+          onsubmit="return confirm('This will REPLACE the current database. Are you sure?');">
+      <div class="form-group">
+        <label class="form-label">Backup File (.db)</label>
+        <input type="file" name="backup_file" class="form-control" accept=".db" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Admin Password</label>
+        <input type="password" name="admin_password" class="form-control" placeholder="••••••••" required>
+      </div>
+      <button type="submit" class="btn btn-danger" style="width:fit-content;">Restore Now</button>
+    </form>
+  </details>
+</div>
+
+<script>
+async function testNotif(url, resultId) {
+  const el = document.getElementById(resultId);
+  el.textContent = 'Sending…';
+  el.style.color = 'var(--text-muted)';
+  try {
+    const res = await fetch(url, {method:'POST'});
+    const data = await res.json();
+    el.textContent = data.message;
+    el.style.color = data.success ? 'var(--accent-green)' : 'var(--accent-red)';
+  } catch(e) {
+    el.textContent = 'Error';
+    el.style.color = 'var(--accent-red)';
+  }
+}
+</script>
 {% endblock %}

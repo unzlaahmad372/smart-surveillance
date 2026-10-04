@@ -1,28 +1,66 @@
 """FastAPI Dashboard for OmniGuard - Web interface."""
 
 import os
+import time
 from typing import List
 from pathlib import Path
-from fastapi import FastAPI, Request, Form, Depends, HTTPException, UploadFile, File
-from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse, JSONResponse
+from fastapi import FastAPI, Request, Form, HTTPException, UploadFile, File
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 import bcrypt
+
+SESSION_TIMEOUT = 30 * 60  # 30 minutes
 
 from src.storage.database import (
     init_db, get_admin, create_admin, get_detections, get_alerts,
     get_all_authorized_users, add_authorized_user, delete_authorized_user,
-    get_setting, set_setting, get_detection_stats,
+    get_setting, set_setting, get_detection_stats, get_detections_by_hour,
+    delete_detection, delete_all_detections, delete_alert, delete_all_alerts,
+    log_activity, get_activity_log, acknowledge_alert, get_unacknowledged_count,
+    get_evidence_files, clear_evidence_path, backup_db, restore_db, DB_PATH,
+    get_all_admins, delete_admin, update_admin_password,
+    get_recordings, delete_recording, get_recording_stats,
 )
 
+limiter = Limiter(key_func=get_remote_address)
 app = FastAPI(title="OmniGuard Dashboard")
-app.add_middleware(SessionMiddleware, secret_key=os.getenv("SECRET_KEY", "omniguard-secret"))
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+_secret = os.getenv("SECRET_KEY")
+if not _secret:
+    raise RuntimeError("SECRET_KEY not set in .env — refusing to start with insecure session secret")
+
+class SessionTimeoutMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        user = request.session.get("user")
+        if user:
+            last = request.session.get("last_active", 0)
+            if time.time() - last > SESSION_TIMEOUT:
+                request.session.clear()
+            else:
+                request.session["last_active"] = time.time()
+        return await call_next(request)
+
+# Middleware is applied in reverse order — SessionMiddleware must be added LAST
+# so it runs FIRST (outermost), making session available to SessionTimeoutMiddleware
+app.add_middleware(SessionTimeoutMiddleware)
+app.add_middleware(SessionMiddleware, secret_key=_secret)
 
 BASE_DIR = Path(__file__).parent
 static_dir = BASE_DIR / "static"
 if static_dir.exists() and any(static_dir.iterdir()):
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+# Evidence served via authenticated endpoint, not static mount
+evidence_dir = Path(__file__).resolve().parent.parent.parent / "evidence"
+evidence_dir.mkdir(exist_ok=True)
+
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 
@@ -34,12 +72,16 @@ decision_engine_instance = None
 face_recognizer_instance = None
 
 
-def set_instances(camera, detector, engine, face_recognizer=None):
-    global camera_instance, detector_instance, decision_engine_instance, face_recognizer_instance
+recorder_instance = None
+
+
+def set_instances(camera, detector, engine, face_recognizer=None, recorder=None):
+    global camera_instance, detector_instance, decision_engine_instance, face_recognizer_instance, recorder_instance
     camera_instance = camera
     detector_instance = detector
     decision_engine_instance = engine
     face_recognizer_instance = face_recognizer
+    recorder_instance = recorder
 
 
 # --- Auth Helpers ---
@@ -54,7 +96,11 @@ def get_current_user(request: Request):
 def require_login(request: Request):
     user = get_current_user(request)
     if not user:
-        raise HTTPException(status_code=302, headers={"Location": "/login"})
+        raise HTTPException(
+            status_code=307,
+            headers={"Location": "/login"},
+            detail="Not authenticated",
+        )
     return user
 
 
@@ -65,7 +111,18 @@ async def index(request: Request):
     user = request.session.get("user")
     if not user:
         return RedirectResponse(url="/login", status_code=302)
-    return templates.TemplateResponse("index.html", {"request": request, "user": user})
+    stats = get_detection_stats()
+    recent = get_detections(limit=5)
+    camera_ok = camera_instance is not None and camera_instance.connected
+    visitor_mode = get_setting("visitor_mode", "off")
+    return templates.TemplateResponse("index.html", {
+        "request": request,
+        "user": user,
+        "stats": stats,
+        "recent": recent,
+        "camera_ok": camera_ok,
+        "visitor_mode": visitor_mode,
+    })
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -74,18 +131,35 @@ async def login_page(request: Request):
 
 
 @app.post("/login")
+@limiter.limit("5/minute")
 async def login(request: Request, username: str = Form(...), password: str = Form(...)):
     admin = get_admin(username)
     if not admin or not bcrypt.checkpw(password.encode(), admin["password_hash"].encode()):
+        log_activity(username, "login_failed", "Invalid credentials", request.client.host)
         return templates.TemplateResponse("login.html", {"request": request, "error": "Invalid credentials"})
     request.session["user"] = username
+    request.session["last_active"] = time.time()
+    log_activity(username, "login", "Successful login", request.client.host)
     return RedirectResponse(url="/", status_code=302)
 
 
 @app.get("/logout")
 async def logout(request: Request):
+    user = request.session.get("user", "unknown")
+    log_activity(user, "logout", None, request.client.host)
     request.session.clear()
     return RedirectResponse(url="/login", status_code=302)
+
+
+# --- Evidence (authenticated) ---
+
+@app.get("/evidence/{filename}")
+async def serve_evidence(filename: str, request: Request):
+    require_login(request)
+    file_path = evidence_dir / filename
+    if not file_path.exists() or not file_path.resolve().is_relative_to(evidence_dir.resolve()):
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(str(file_path))
 
 
 # --- Live Feed ---
@@ -101,26 +175,39 @@ async def video_feed(request: Request):
     require_login(request)
     if camera_instance is None:
         raise HTTPException(status_code=503, detail="Camera not available")
-
-    async def async_frames():
-        import asyncio
-        while True:
-            frame = camera_instance.read_frame()
-            if frame is None:
-                await asyncio.sleep(0.1)
-                continue
-            import cv2
-            _, buffer = cv2.imencode(".jpg", frame)
-            yield (
-                b"--frame\r\n"
-                b"Content-Type: image/jpeg\r\n\r\n" + buffer.tobytes() + b"\r\n"
-            )
-            await asyncio.sleep(0.03)
-
     return StreamingResponse(
-        async_frames(),
+        camera_instance.generate_frames(),
         media_type="multipart/x-mixed-replace; boundary=frame",
     )
+
+
+# --- Alert History ---
+
+@app.get("/alerts", response_class=HTMLResponse)
+async def alerts_page(request: Request):
+    require_login(request)
+    records = get_alerts(limit=100)
+    return templates.TemplateResponse("alerts.html", {"request": request, "alerts": records})
+
+
+@app.post("/alerts/delete/{alert_id}")
+async def remove_alert(request: Request, alert_id: int, admin_password: str = Form(...)):
+    user = require_login(request)
+    admin = get_admin(user)
+    if not admin or not bcrypt.checkpw(admin_password.encode(), admin["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Invalid admin password")
+    delete_alert(alert_id)
+    return RedirectResponse(url="/alerts", status_code=302)
+
+
+@app.post("/alerts/clear")
+async def clear_alerts(request: Request, admin_password: str = Form(...)):
+    user = require_login(request)
+    admin = get_admin(user)
+    if not admin or not bcrypt.checkpw(admin_password.encode(), admin["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Invalid admin password")
+    delete_all_alerts()
+    return RedirectResponse(url="/alerts", status_code=302)
 
 
 # --- Detection History ---
@@ -139,13 +226,24 @@ async def detections_page(request: Request, severity: str = None, detection_clas
     })
 
 
-# --- Alert History ---
+@app.post("/detections/delete/{detection_id}")
+async def remove_detection(request: Request, detection_id: int, admin_password: str = Form(...)):
+    user = require_login(request)
+    admin = get_admin(user)
+    if not admin or not bcrypt.checkpw(admin_password.encode(), admin["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Invalid admin password")
+    delete_detection(detection_id)
+    return RedirectResponse(url="/detections", status_code=302)
 
-@app.get("/alerts", response_class=HTMLResponse)
-async def alerts_page(request: Request):
-    require_login(request)
-    records = get_alerts(limit=100)
-    return templates.TemplateResponse("alerts.html", {"request": request, "alerts": records})
+
+@app.post("/detections/clear")
+async def clear_detections(request: Request, admin_password: str = Form(...)):
+    user = require_login(request)
+    admin = get_admin(user)
+    if not admin or not bcrypt.checkpw(admin_password.encode(), admin["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Invalid admin password")
+    delete_all_detections()
+    return RedirectResponse(url="/detections", status_code=302)
 
 
 # --- Authorized Users ---
@@ -185,7 +283,8 @@ async def add_user(request: Request, name: str = Form(...), photos: List[UploadF
     faces_dir.mkdir(parents=True, exist_ok=True)
 
     for photo in photos:
-        file_path = faces_dir / photo.filename
+        safe_name = Path(photo.filename).name  # strip any directory components
+        file_path = faces_dir / safe_name
         with open(file_path, "wb") as f:
             f.write(await photo.read())
 
@@ -204,7 +303,8 @@ async def add_photo_to_user(request: Request, name: str, photos: List[UploadFile
     faces_dir.mkdir(parents=True, exist_ok=True)
 
     for photo in photos:
-        file_path = faces_dir / photo.filename
+        safe_name = Path(photo.filename).name  # strip any directory components
+        file_path = faces_dir / safe_name
         with open(file_path, "wb") as f:
             f.write(await photo.read())
 
@@ -255,32 +355,550 @@ async def settings_page(request: Request):
     require_login(request)
     visitor_mode = get_setting("visitor_mode", "off")
     confidence = get_setting("confidence_threshold", "0.5")
+    roi_enabled = False
+    roi_coords = None
+    model_info = "yolov8n.pt (COCO fallback)"
+    if decision_engine_instance:
+        roi_enabled = decision_engine_instance.roi_coords is not None
+        roi_coords = decision_engine_instance.roi_coords
+    if detector_instance and detector_instance.model is not None:
+        custom = Path(detector_instance.model_path).exists()
+        model_info = (
+            f"{detector_instance.model_path} | fire: {detector_instance.fire_model_path} | weapon: {detector_instance.weapon_model_path}"
+            if custom else
+            f"yolov8n.pt (COCO) | fire: {detector_instance.fire_model_path} | weapon: {detector_instance.weapon_model_path}"
+        )
     return templates.TemplateResponse("settings.html", {
         "request": request,
         "visitor_mode": visitor_mode,
         "confidence": confidence,
+        "roi_enabled": roi_enabled,
+        "roi_coords": roi_coords,
+        "model_info": model_info,
+        # Email
+        "smtp_username": get_setting("smtp_username", ""),
+        "smtp_password": get_setting("smtp_password", ""),
+        "email_recipient": get_setting("email_recipient", ""),
+        "smtp_server": get_setting("smtp_server", "smtp.gmail.com"),
+        "smtp_port": get_setting("smtp_port", "587"),
+        # SMS
+        "twilio_sid": get_setting("twilio_sid", ""),
+        "twilio_token": get_setting("twilio_token", ""),
+        "twilio_from": get_setting("twilio_from", ""),
+        "twilio_to": get_setting("twilio_to", ""),
+        "camera_source": get_setting("camera_source", str(camera_instance.source if camera_instance else 0)),
     })
 
 
 @app.post("/settings/update")
 async def update_settings(request: Request,
                           visitor_mode: str = Form("off"),
-                          confidence: str = Form("0.5")):
+                          confidence: str = Form("0.5"),
+                          smtp_username: str = Form(""),
+                          smtp_password: str = Form(""),
+                          email_recipient: str = Form(""),
+                          smtp_server: str = Form("smtp.gmail.com"),
+                          smtp_port: str = Form("587"),
+                          twilio_sid: str = Form(""),
+                          twilio_token: str = Form(""),
+                          twilio_from: str = Form(""),
+                          twilio_to: str = Form("")):
     require_login(request)
     set_setting("visitor_mode", visitor_mode)
     set_setting("confidence_threshold", confidence)
+    set_setting("smtp_username", smtp_username)
+    set_setting("smtp_password", smtp_password)
+    set_setting("email_recipient", email_recipient)
+    set_setting("smtp_server", smtp_server)
+    set_setting("smtp_port", smtp_port)
+    set_setting("twilio_sid", twilio_sid)
+    set_setting("twilio_token", twilio_token)
+    set_setting("twilio_from", twilio_from)
+    set_setting("twilio_to", twilio_to)
 
     if decision_engine_instance:
         decision_engine_instance.set_visitor_mode(visitor_mode == "on")
-        decision_engine_instance.set_confidence(float(confidence))
+        try:
+            decision_engine_instance.set_confidence(float(confidence))
+        except ValueError:
+            pass
+
+    # Apply notification settings to running notifier instances
+    import os
+    if smtp_username: os.environ["SMTP_USERNAME"] = smtp_username
+    if smtp_password: os.environ["SMTP_PASSWORD"] = smtp_password
+    if email_recipient: os.environ["EMAIL_RECIPIENT"] = email_recipient
+    if smtp_server: os.environ["SMTP_SERVER"] = smtp_server
+    if smtp_port: os.environ["SMTP_PORT"] = smtp_port
+    if twilio_sid: os.environ["TWILIO_ACCOUNT_SID"] = twilio_sid
+    if twilio_token: os.environ["TWILIO_AUTH_TOKEN"] = twilio_token
+    if twilio_from: os.environ["TWILIO_PHONE_FROM"] = twilio_from
+    if twilio_to: os.environ["TWILIO_PHONE_TO"] = twilio_to
 
     return RedirectResponse(url="/settings", status_code=302)
+
+
+# --- Test Notifications ---
+
+@app.post("/settings/test_email")
+async def test_email(request: Request):
+    user = require_login(request)
+    from src.notifications.notifier import EmailNotifier
+    notifier = EmailNotifier()
+    ok = notifier.send("OmniGuard Test", "This is a test email from OmniGuard dashboard.")
+    log_activity(user, "test_email", "success" if ok else "failed", request.client.host)
+    return JSONResponse({"success": ok, "message": "Email sent successfully!" if ok else "Failed — check SMTP credentials."})
+
+
+@app.post("/settings/test_sms")
+async def test_sms(request: Request):
+    user = require_login(request)
+    from src.notifications.notifier import SMSNotifier
+    notifier = SMSNotifier()
+    ok = notifier.send("OmniGuard test SMS from dashboard.")
+    log_activity(user, "test_sms", "success" if ok else "failed", request.client.host)
+    return JSONResponse({"success": ok, "message": "SMS sent successfully!" if ok else "Failed — check Twilio credentials."})
+
+
+# --- Camera Source ---
+
+@app.post("/settings/camera")
+async def update_camera(request: Request, camera_source: str = Form(...)):
+    user = require_login(request)
+    source = int(camera_source) if camera_source.isdigit() else camera_source
+    if camera_instance:
+        camera_instance.stop()
+        camera_instance.source = source
+        camera_instance.start()
+    set_setting("camera_source", str(camera_source))
+    log_activity(user, "camera_change", f"source={camera_source}", request.client.host)
+    return RedirectResponse(url="/settings", status_code=302)
+
+
+# --- Activity Log ---
+
+@app.get("/activity", response_class=HTMLResponse)
+async def activity_page(request: Request):
+    require_login(request)
+    logs = get_activity_log(limit=200)
+    return templates.TemplateResponse("activity.html", {"request": request, "logs": logs})
+
+
+# --- Alert Acknowledgement ---
+
+@app.post("/alerts/acknowledge/{alert_id}")
+async def ack_alert(request: Request, alert_id: int):
+    user = require_login(request)
+    acknowledge_alert(alert_id)
+    log_activity(user, "acknowledge_alert", f"alert_id={alert_id}", request.client.host)
+    return RedirectResponse(url="/alerts", status_code=302)
+
+
+# --- Evidence Management ---
+
+@app.get("/evidence-manager", response_class=HTMLResponse)
+async def evidence_manager(request: Request):
+    require_login(request)
+    files = get_evidence_files()
+    total_size = 0
+    file_list = []
+    for row in files:
+        p = Path(row["evidence_path"]) if row["evidence_path"] else None
+        size = p.stat().st_size if p and p.exists() else 0
+        total_size += size
+        file_list.append({"id": row["id"], "path": row["evidence_path"],
+                          "filename": p.name if p else "", "size_kb": round(size/1024, 1),
+                          "timestamp": row["timestamp"]})
+    return templates.TemplateResponse("evidence_manager.html", {
+        "request": request, "files": file_list,
+        "total_size_mb": round(total_size / 1024 / 1024, 2),
+        "total_count": len(file_list),
+    })
+
+
+@app.post("/evidence/delete/{detection_id}")
+async def delete_evidence_file(request: Request, detection_id: int, admin_password: str = Form(...)):
+    user = require_login(request)
+    admin = get_admin(user)
+    if not admin or not bcrypt.checkpw(admin_password.encode(), admin["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Invalid admin password")
+    files = get_evidence_files()
+    for row in files:
+        if row["id"] == detection_id and row["evidence_path"]:
+            Path(row["evidence_path"]).unlink(missing_ok=True)
+            clear_evidence_path(detection_id)
+            log_activity(user, "delete_evidence", row["evidence_path"], request.client.host)
+            break
+    return RedirectResponse(url="/evidence-manager", status_code=302)
+
+
+@app.post("/evidence/clear-all")
+async def clear_all_evidence(request: Request, admin_password: str = Form(...)):
+    user = require_login(request)
+    admin = get_admin(user)
+    if not admin or not bcrypt.checkpw(admin_password.encode(), admin["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Invalid admin password")
+    for row in get_evidence_files():
+        if row["evidence_path"]:
+            Path(row["evidence_path"]).unlink(missing_ok=True)
+            clear_evidence_path(row["id"])
+    log_activity(user, "clear_all_evidence", None, request.client.host)
+    return RedirectResponse(url="/evidence-manager", status_code=302)
+
+
+# --- Export CSV ---
+
+@app.get("/detections/export")
+async def export_detections(request: Request):
+    user = require_login(request)
+    import csv, io
+    records = get_detections(limit=10000)
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["id","event_id","class","confidence","max_confidence","severity",
+                     "threat_type","is_authorized","person_name","in_roi",
+                     "action_taken","evidence_path","first_seen","last_seen","timestamp"])
+    for r in records:
+        writer.writerow([r["id"],r["event_id"],r["detection_class"],r["confidence"],
+                         r["max_confidence"],r["severity"],r["threat_type"],r["is_authorized"],
+                         r["person_name"],r["in_roi"],r["action_taken"],r["evidence_path"],
+                         r["first_seen"],r["last_seen"],r["timestamp"]])
+    log_activity(user, "export_csv", f"{len(records)} records", request.client.host)
+    from fastapi.responses import StreamingResponse as SR
+    return SR(iter([output.getvalue()]), media_type="text/csv",
+              headers={"Content-Disposition": "attachment; filename=detections.csv"})
+
+
+# --- System Health API ---
+
+@app.get("/api/health")
+async def system_health(request: Request):
+    require_login(request)
+    import psutil
+    disk = psutil.disk_usage(".")
+    rec_stats = get_recording_stats()
+    retention_days = int(get_setting("recording_retention_days", "30"))
+    # Estimate achievable retention based on free disk vs current recording rate
+    disk_warning = None
+    if rec_stats["total_bytes"] > 0 and rec_stats["count"] > 0:
+        import datetime
+        conn_rows = get_recordings(limit=1000)
+        if len(conn_rows) >= 2:
+            oldest = conn_rows[-1]["started_at"]
+            newest = conn_rows[0]["started_at"]
+            try:
+                fmt = "%Y-%m-%d %H:%M:%S"
+                span_days = max((datetime.datetime.strptime(newest, fmt) - datetime.datetime.strptime(oldest, fmt)).days, 1)
+                bytes_per_day = rec_stats["total_bytes"] / span_days
+                achievable_days = int(disk.free / bytes_per_day) if bytes_per_day > 0 else retention_days
+                if achievable_days < retention_days:
+                    disk_warning = f"Only {achievable_days}d retention possible (configured: {retention_days}d) — free up disk space"
+            except Exception:
+                pass
+    return JSONResponse({
+        "cpu": psutil.cpu_percent(interval=0.1),
+        "ram": psutil.virtual_memory().percent,
+        "disk": disk.percent,
+        "camera": camera_instance.connected if camera_instance else False,
+        "unacked_alerts": get_unacknowledged_count(),
+        "visitor_mode": decision_engine_instance.visitor_mode if decision_engine_instance else (get_setting("visitor_mode", "off") == "on"),
+        "recording_mode": recorder_instance.mode if recorder_instance else get_setting("recording_mode", "off"),
+        "disk_warning": disk_warning,
+    })
+
+
+@app.post("/api/mode")
+async def toggle_mode(request: Request, mode: str = Form(...)):
+    """Instant armed/visitor mode toggle from dashboard."""
+    require_login(request)
+    if mode not in ("on", "off"):
+        raise HTTPException(status_code=400, detail="mode must be 'on' or 'off'")
+    set_setting("visitor_mode", mode)
+    if decision_engine_instance:
+        decision_engine_instance.set_visitor_mode(mode == "on")
+    return JSONResponse({"visitor_mode": mode})
+
+
+# --- Chart Data API ---
+
+@app.get("/api/chart")
+async def chart_data(request: Request):
+    require_login(request)
+    return JSONResponse(get_detections_by_hour())
+
+
+# --- ROI Editor ---
+
+@app.get("/video_feed_snapshot")
+async def video_feed_snapshot(request: Request):
+    require_login(request)
+    if camera_instance is None:
+        raise HTTPException(status_code=503, detail="Camera not available")
+    frame = camera_instance.read_frame()
+    if frame is None:
+        raise HTTPException(status_code=503, detail="No frame available")
+    import cv2
+    _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    return StreamingResponse(iter([buf.tobytes()]), media_type="image/jpeg")
+
+
+@app.get("/roi-editor", response_class=HTMLResponse)
+async def roi_editor(request: Request):
+    require_login(request)
+    roi = decision_engine_instance.roi_coords if decision_engine_instance else None
+    return templates.TemplateResponse("roi_editor.html", {"request": request, "roi_coords": roi})
+
+
+@app.post("/roi-editor/save")
+async def save_roi(request: Request, x1: int = Form(...), y1: int = Form(...),
+                   x2: int = Form(...), y2: int = Form(...)):
+    user = require_login(request)
+    if decision_engine_instance:
+        decision_engine_instance.set_roi([x1, y1, x2, y2])
+    set_setting("roi_x1", str(x1)); set_setting("roi_y1", str(y1))
+    set_setting("roi_x2", str(x2)); set_setting("roi_y2", str(y2))
+    log_activity(user, "roi_update", f"[{x1},{y1},{x2},{y2}]", request.client.host)
+    return RedirectResponse(url="/settings", status_code=302)
+
+
+# --- Help / Docs ---
+
+@app.get("/help", response_class=HTMLResponse)
+async def help_page(request: Request):
+    require_login(request)
+    return templates.TemplateResponse("help.html", {"request": request})
+
+
+# --- Admin User Management ---
+
+@app.get("/admin-users", response_class=HTMLResponse)
+async def admin_users_page(request: Request):
+    require_login(request)
+    admins = get_all_admins()
+    return templates.TemplateResponse("admin_users.html", {"request": request, "admins": admins})
+
+
+@app.post("/admin-users/add")
+async def add_admin_user(request: Request, new_username: str = Form(...),
+                         new_password: str = Form(...), admin_password: str = Form(...)):
+    user = require_login(request)
+    admin = get_admin(user)
+    if not admin or not bcrypt.checkpw(admin_password.encode(), admin["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Invalid admin password")
+    if get_admin(new_username):
+        raise HTTPException(status_code=400, detail="Username already exists")
+    hashed = bcrypt.hashpw(new_password.encode(), bcrypt.gensalt()).decode()
+    create_admin(new_username, hashed)
+    log_activity(user, "add_admin", new_username, request.client.host)
+    return RedirectResponse(url="/admin-users", status_code=302)
+
+
+@app.post("/admin-users/delete/{admin_id}")
+async def remove_admin_user(request: Request, admin_id: int, admin_password: str = Form(...)):
+    user = require_login(request)
+    admin = get_admin(user)
+    if not admin or not bcrypt.checkpw(admin_password.encode(), admin["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Invalid admin password")
+    all_admins = get_all_admins()
+    if len(all_admins) <= 1:
+        raise HTTPException(status_code=400, detail="Cannot delete the last admin account")
+    target = next((a for a in all_admins if a["id"] == admin_id), None)
+    if target and target["username"] == user:
+        raise HTTPException(status_code=400, detail="Cannot delete your own account")
+    delete_admin(admin_id)
+    log_activity(user, "delete_admin", f"id={admin_id}", request.client.host)
+    return RedirectResponse(url="/admin-users", status_code=302)
+
+
+@app.post("/admin-users/change-password")
+async def change_password(request: Request, current_password: str = Form(...),
+                          new_password: str = Form(...)):
+    user = require_login(request)
+    admin = get_admin(user)
+    if not admin or not bcrypt.checkpw(current_password.encode(), admin["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Current password incorrect")
+    hashed = bcrypt.hashpw(new_password.encode(), bcrypt.gensalt()).decode()
+    update_admin_password(user, hashed)
+    log_activity(user, "change_password", None, request.client.host)
+    return RedirectResponse(url="/admin-users", status_code=302)
+
+
+# --- Backup / Restore ---
+
+@app.get("/admin/backup")
+async def download_backup(request: Request):
+    user = require_login(request)
+    import tempfile, datetime
+    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    tmp = Path(tempfile.mktemp(suffix=f"_omniguard_{ts}.db"))
+    backup_db(tmp)
+    log_activity(user, "db_backup", str(tmp.name), request.client.host)
+    def _stream():
+        with open(tmp, "rb") as f:
+            yield from f
+        tmp.unlink(missing_ok=True)
+    return StreamingResponse(_stream(), media_type="application/octet-stream",
+                             headers={"Content-Disposition": f"attachment; filename=omniguard_{ts}.db"})
+
+
+@app.post("/admin/restore")
+async def upload_restore(request: Request, backup_file: UploadFile = File(...),
+                         admin_password: str = Form(...)):
+    user = require_login(request)
+    admin = get_admin(user)
+    if not admin or not bcrypt.checkpw(admin_password.encode(), admin["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Invalid admin password")
+    import tempfile
+    tmp = Path(tempfile.mktemp(suffix=".db"))
+    tmp.write_bytes(await backup_file.read())
+    # Validate it's a real SQLite file
+    if tmp.read_bytes()[:16] != b"SQLite format 3\x00":
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="Not a valid SQLite database")
+    restore_db(tmp)
+    tmp.unlink(missing_ok=True)
+    log_activity(user, "db_restore", backup_file.filename, request.client.host)
+    return RedirectResponse(url="/settings", status_code=302)
+
+
+# --- Recordings ---
+
+@app.get("/recordings", response_class=HTMLResponse)
+async def recordings_page(request: Request, mode: str = None):
+    require_login(request)
+    recs = get_recordings(limit=200, mode=mode or None)
+    stats = get_recording_stats()
+    import psutil
+    disk = psutil.disk_usage(".")
+    return templates.TemplateResponse("recordings.html", {
+        "request": request,
+        "recordings": recs,
+        "stats": stats,
+        "filter_mode": mode or "",
+        "recording_mode": recorder_instance.mode if recorder_instance else get_setting("recording_mode", "off"),
+        "disk_free_gb": round(disk.free / 1e9, 1),
+        "disk_percent": disk.percent,
+        "retention_days": get_setting("recording_retention_days", "30"),
+    })
+
+
+@app.get("/recordings/thumbnail/{recording_id}")
+async def recording_thumbnail(request: Request, recording_id: int):
+    require_login(request)
+    recs = get_recordings(limit=10000)
+    rec = next((r for r in recs if r["id"] == recording_id), None)
+    if not rec:
+        raise HTTPException(status_code=404)
+    video_path = Path(rec["filepath"])
+    thumb = video_path.with_suffix(".jpg")
+    # Generate on-demand if missing but video exists
+    if not thumb.exists() and video_path.exists():
+        import cv2
+        cap = cv2.VideoCapture(str(video_path))
+        total = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+        cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, total // 2))
+        ret, frame = cap.read()
+        cap.release()
+        if ret:
+            cv2.imwrite(str(thumb), frame)
+    if not thumb.exists():
+        raise HTTPException(status_code=404)
+    return FileResponse(str(thumb), media_type="image/jpeg")
+
+
+@app.get("/recordings/play/{recording_id}")
+async def play_recording(request: Request, recording_id: int):
+    """Stream video file with range request support for seeking."""
+    require_login(request)
+    recs = get_recordings(limit=10000)
+    rec = next((r for r in recs if r["id"] == recording_id), None)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Recording not found")
+    path = Path(rec["filepath"])
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="File not found on disk")
+
+    file_size = path.stat().st_size
+    range_header = request.headers.get("range")
+
+    if range_header:
+        start, end = range_header.replace("bytes=", "").split("-")
+        start = int(start)
+        end = int(end) if end else file_size - 1
+        chunk_size = end - start + 1
+
+        def _stream():
+            with open(path, "rb") as f:
+                f.seek(start)
+                remaining = chunk_size
+                while remaining > 0:
+                    data = f.read(min(65536, remaining))
+                    if not data:
+                        break
+                    remaining -= len(data)
+                    yield data
+
+        return StreamingResponse(
+            _stream(), status_code=206, media_type="video/mp4",
+            headers={
+                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(chunk_size),
+            },
+        )
+
+    def _full_stream():
+        with open(path, "rb") as f:
+            while chunk := f.read(65536):
+                yield chunk
+
+    return StreamingResponse(
+        _full_stream(), media_type="video/mp4",
+        headers={"Accept-Ranges": "bytes", "Content-Length": str(file_size)},
+    )
+
+
+@app.post("/recordings/delete/{recording_id}")
+async def remove_recording(request: Request, recording_id: int, admin_password: str = Form(...)):
+    user = require_login(request)
+    admin = get_admin(user)
+    if not admin or not bcrypt.checkpw(admin_password.encode(), admin["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Invalid admin password")
+    delete_recording(recording_id)
+    log_activity(user, "delete_recording", f"id={recording_id}", request.client.host)
+    return RedirectResponse(url="/recordings", status_code=302)
+
+
+@app.post("/api/recording-mode")
+async def set_recording_mode(request: Request, mode: str = Form(...)):
+    require_login(request)
+    if mode not in ("off", "continuous", "event"):
+        raise HTTPException(status_code=400, detail="Invalid mode")
+    set_setting("recording_mode", mode)
+    if recorder_instance:
+        recorder_instance.set_mode(mode)
+    return JSONResponse({"recording_mode": mode})
+
+
+@app.post("/api/recording-retention")
+async def set_recording_retention(request: Request, days: int = Form(...)):
+    require_login(request)
+    if days < 1 or days > 365:
+        raise HTTPException(status_code=400, detail="Days must be 1-365")
+    set_setting("recording_retention_days", str(days))
+    if recorder_instance:
+        recorder_instance.retention_days = days
+    return JSONResponse({"retention_days": days})
 
 
 # --- Setup default admin ---
 
 def setup_default_admin():
     username = os.getenv("ADMIN_USERNAME", "admin")
-    password = os.getenv("ADMIN_PASSWORD", "changeme")
+    password = os.getenv("ADMIN_PASSWORD")
+    if not password:
+        raise RuntimeError("ADMIN_PASSWORD not set in .env")
+    if get_admin(username):
+        return  # already exists, never overwrite
     hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
     create_admin(username, hashed)

@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% block title %}Help{% endblock %}
+{% block title_display %}Help & Documentation{% endblock %}
+{% block content %}
+
+<div class="grid-2" style="grid-template-columns:200px 1fr; align-items:start;">
+
+  <!-- TOC -->
+  <div class="card" style="position:sticky;top:80px;">
+    <div class="card-title" style="margin-bottom:12px;">Contents</div>
+    <nav style="display:flex;flex-direction:column;gap:2px;">
+      <a href="#quickstart" class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🚀 Quick Start</a>
+      <a href="#ip-webcam"  class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📱 IP Webcam</a>
+      <a href="#email"      class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📧 Email Alerts</a>
+      <a href="#sms"        class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">💬 SMS Alerts</a>
+      <a href="#faces"      class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">👤 Face Registration</a>
+      <a href="#roi"        class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📌 ROI Setup</a>
+      <a href="#backup"     class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">💾 Backup & Restore</a>
+      <a href="#multiuser"  class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">👥 Multi-User</a>
+      <a href="#trouble"    class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🔧 Troubleshooting</a>
+      <a href="#commands"   class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">⌨ Commands</a>
+    </nav>
+  </div>
+
+  <!-- Content -->
+  <div style="display:flex;flex-direction:column;gap:16px;">
+
+    <div class="card" id="quickstart">
+      <div class="section-title" style="margin-bottom:14px;">🚀 Quick Start</div>
+      <ol style="padding-left:18px;display:flex;flex-direction:column;gap:8px;">
+        <li class="text-secondary text-sm">Copy <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">.env.example</code> to <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">.env</code> and set <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">SECRET_KEY</code> and <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">ADMIN_PASSWORD</code>.</li>
+        <li class="text-secondary text-sm">Install dependencies: <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">pip install -r requirements.txt</code></li>
+        <li class="text-secondary text-sm">Start the system: <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">python main.py</code></li>
+        <li class="text-secondary text-sm">Open <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">http://localhost:8000</code> and log in.</li>
+        <li class="text-secondary text-sm">Go to <strong style="color:var(--text-primary);">Settings → Camera Source</strong> to configure your camera.</li>
+      </ol>
+    </div>
+
+    <div class="card" id="ip-webcam">
+      <div class="section-title" style="margin-bottom:14px;">📱 IP Webcam (Android Phone)</div>
+      <ol style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
+        <li class="text-secondary text-sm">Install <strong style="color:var(--text-primary);">IP Webcam</strong> by Pavel Khlebovich from Google Play.</li>
+        <li class="text-secondary text-sm">Open the app → scroll to bottom → tap <strong style="color:var(--text-primary);">Start server</strong>.</li>
+        <li class="text-secondary text-sm">Note the URL shown, e.g. <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">http://192.168.1.5:8080</code></li>
+        <li class="text-secondary text-sm">Ensure phone and PC are on the <strong style="color:var(--text-primary);">same WiFi network</strong>.</li>
+        <li class="text-secondary text-sm">In Settings → Camera Source enter: <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">http://192.168.1.5:8080/video</code></li>
+      </ol>
+      <div class="alert-banner info">
+        <span>ℹ</span><span>Test the URL in your browser first — you should see the phone feed before trying it in OmniGuard.</span>
+      </div>
+      <details style="margin-top:12px;">
+        <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;">Not connecting?</summary>
+        <ul style="padding-left:18px;margin-top:8px;display:flex;flex-direction:column;gap:6px;">
+          <li class="text-secondary text-sm">Try <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">/videofeed</code> instead of <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">/video</code></li>
+          <li class="text-secondary text-sm">Temporarily disable Windows Firewall to rule it out.</li>
+          <li class="text-secondary text-sm">Assign a static IP to your phone in router settings.</li>
+        </ul>
+      </details>
+    </div>
+
+    <div class="card" id="email">
+      <div class="section-title" style="margin-bottom:14px;">📧 Email Alerts (Gmail)</div>
+      <ol style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
+        <li class="text-secondary text-sm">Google Account → Security → 2-Step Verification (must be enabled).</li>
+        <li class="text-secondary text-sm">Search <strong style="color:var(--text-primary);">App Passwords</strong> → create one for "Mail".</li>
+        <li class="text-secondary text-sm">In Settings → Email fill in SMTP server, port 587, your Gmail, the 16-char app password, and recipient.</li>
+        <li class="text-secondary text-sm">Click <strong style="color:var(--text-primary);">Save</strong> then <strong style="color:var(--text-primary);">Send Test Email</strong>.</li>
+      </ol>
+      <div class="alert-banner warning">
+        <span>⚠</span><span>Use an App Password — never your real Gmail password.</span>
+      </div>
+    </div>
+
+    <div class="card" id="sms">
+      <div class="section-title" style="margin-bottom:14px;">💬 SMS Alerts (Twilio)</div>
+      <ol style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
+        <li class="text-secondary text-sm">Sign up at <a href="https://www.twilio.com" target="_blank" style="color:var(--accent-cyan);">twilio.com</a> (free trial available).</li>
+        <li class="text-secondary text-sm">Note your <strong style="color:var(--text-primary);">Account SID</strong> and <strong style="color:var(--text-primary);">Auth Token</strong> from the console.</li>
+        <li class="text-secondary text-sm">Get a Twilio phone number (free trial gives you one).</li>
+        <li class="text-secondary text-sm">Fill in Settings → SMS and click <strong style="color:var(--text-primary);">Send Test SMS</strong>.</li>
+      </ol>
+      <div class="alert-banner warning">
+        <span>⚠</span><span>Free trial can only send to verified numbers. Upgrade to send to any number.</span>
+      </div>
+    </div>
+
+    <div class="card" id="faces">
+      <div class="section-title" style="margin-bottom:14px;">👤 Face Registration</div>
+      <ul style="padding-left:18px;display:flex;flex-direction:column;gap:8px;">
+        <li class="text-secondary text-sm">Go to <strong style="color:var(--text-primary);">Users</strong> → upload 3–5 clear, well-lit, front-facing photos.</li>
+        <li class="text-secondary text-sm">Or use <strong style="color:var(--text-primary);">Capture from Feed</strong> to take a live snapshot.</li>
+        <li class="text-secondary text-sm">Add more photos with the <strong style="color:var(--text-primary);">+ Add</strong> button — more photos = better accuracy.</li>
+        <li class="text-secondary text-sm">Photos are stored in <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">data/faces/&lt;name&gt;/</code></li>
+      </ul>
+    </div>
+
+    <div class="card" id="roi">
+      <div class="section-title" style="margin-bottom:14px;">📌 Region of Interest (ROI)</div>
+      <ul style="padding-left:18px;display:flex;flex-direction:column;gap:8px;">
+        <li class="text-secondary text-sm">Go to <strong style="color:var(--text-primary);">Settings → Admin Tools → ROI Editor</strong>.</li>
+        <li class="text-secondary text-sm">Click and drag on the live snapshot to draw the monitored area.</li>
+        <li class="text-secondary text-sm">Click <strong style="color:var(--text-primary);">Save ROI</strong> — takes effect immediately.</li>
+        <li class="text-secondary text-sm">Set ROI to cover doorways only to reduce false alerts.</li>
+      </ul>
+    </div>
+
+    <div class="card" id="backup">
+      <div class="section-title" style="margin-bottom:14px;">💾 Backup & Restore</div>
+      <ul style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Auto-backup:</strong> Runs every 6 hours, keeps last 7 copies in <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">data/backups/</code></li>
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Manual backup:</strong> Settings → Admin Tools → Download Backup.</li>
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Restore:</strong> Settings → Admin Tools → Restore Database — upload a <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">.db</code> file.</li>
+      </ul>
+      <div class="alert-banner danger">
+        <span>⚠</span><span>Restore replaces the entire database. Back up first.</span>
+      </div>
+    </div>
+
+    <div class="card" id="multiuser">
+      <div class="section-title" style="margin-bottom:14px;">👥 Multi-User Admin Accounts</div>
+      <ul style="padding-left:18px;display:flex;flex-direction:column;gap:8px;">
+        <li class="text-secondary text-sm">Go to <strong style="color:var(--text-primary);">Admins</strong> in the sidebar.</li>
+        <li class="text-secondary text-sm">Add accounts with username + password (min 8 chars).</li>
+        <li class="text-secondary text-sm">Delete accounts via password-protected modal — last account cannot be deleted.</li>
+        <li class="text-secondary text-sm">Change your own password from the same page.</li>
+      </ul>
+    </div>
+
+    <div class="card" id="trouble">
+      <div class="section-title" style="margin-bottom:14px;">🔧 Troubleshooting</div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <details>
+          <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;font-weight:500;">Live feed is black / not loading</summary>
+          <ul style="padding-left:18px;margin-top:8px;display:flex;flex-direction:column;gap:5px;">
+            <li class="text-secondary text-sm">Check camera source in Settings — <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">0</code> = laptop webcam.</li>
+            <li class="text-secondary text-sm">Make sure no other app (Zoom, Teams) is using the camera.</li>
+          </ul>
+        </details>
+        <details>
+          <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;font-weight:500;">Port 8000 already in use</summary>
+          <div style="margin-top:8px;"><code class="font-mono text-sm" style="background:var(--bg-elevated);padding:4px 8px;border-radius:4px;display:block;">for /f "tokens=5" %a in ('netstat -aon ^| findstr :8000') do taskkill /PID %a /F</code></div>
+        </details>
+        <details>
+          <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;font-weight:500;">Session keeps expiring</summary>
+          <p class="text-secondary text-sm" style="margin-top:8px;">Sessions expire after 30 minutes of inactivity — by design. Any page interaction resets the timer.</p>
+        </details>
+        <details>
+          <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;font-weight:500;">429 Too Many Requests on login</summary>
+          <p class="text-secondary text-sm" style="margin-top:8px;">Login is rate-limited to 5 attempts per minute per IP. Wait 60 seconds and try again.</p>
+        </details>
+      </div>
+    </div>
+
+    <div class="card" id="commands">
+      <div class="section-title" style="margin-bottom:14px;">⌨ Useful Commands</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Task</th><th>Command</th></tr></thead>
+          <tbody>
+            <tr><td class="text-secondary">Start system</td><td><code class="font-mono text-sm">python main.py</code></td></tr>
+            <tr><td class="text-secondary">Run tests</td><td><code class="font-mono text-sm">python -m unittest discover -s tests -p "test_core.py"</code></td></tr>
+            <tr><td class="text-secondary">Kill port 8000</td><td><code class="font-mono text-sm">for /f "tokens=5" %a in ('netstat -aon ^| findstr :8000') do taskkill /PID %a /F</code></td></tr>
+            <tr><td class="text-secondary">Activate venv</td><td><code class="font-mono text-sm">venv\Scripts\activate</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+</div>
+{% endblock %}

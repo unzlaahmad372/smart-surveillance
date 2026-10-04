@@ -9,11 +9,27 @@ venv/
 
 # Data
 data/omniguard.db
+data/omniguard.db-shm
+data/omniguard.db-wal
+data/temp_face_*.jpg
+data/recordings/
+data/backups/
+data/weapon-detection/
+data/training/
+data/fire-detection*/
+data/faces/
 evidence/
 logs/
 
 # Models (large files)
 models/*.pt
+models/runs/
+
+# Zip datasets
+data/*.zip
+
+# Certs
+certs/
 
 # IDE
 .vscode/

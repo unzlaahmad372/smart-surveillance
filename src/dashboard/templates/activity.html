@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Activity Log{% endblock %}
+{% block title_display %}Activity Log{% endblock %}
+{% block content %}
+
+<div class="card">
+  <div class="section-header">
+    <div>
+      <div class="section-title">Admin Activity</div>
+      <div class="section-sub">All admin actions and system events</div>
+    </div>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>User</th>
+          <th>Action</th>
+          <th>Detail</th>
+          <th>IP Address</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for log in logs %}
+        <tr>
+          <td class="text-muted font-mono" style="font-size:0.75rem; white-space:nowrap;">{{ log.timestamp[:16] if log.timestamp else '—' }}</td>
+          <td style="color:var(--accent-cyan); font-weight:500;">{{ log.username }}</td>
+          <td>
+            {% if log.action == "login" %}
+              <span class="badge badge-secure">✓ login</span>
+            {% elif log.action == "login_failed" %}
+              <span class="badge badge-critical">✗ failed</span>
+            {% elif log.action == "logout" %}
+              <span class="badge badge-info">logout</span>
+            {% elif "delete" in log.action %}
+              <span class="badge badge-high">{{ log.action }}</span>
+            {% elif "backup" in log.action or "restore" in log.action %}
+              <span class="badge badge-low">{{ log.action }}</span>
+            {% else %}
+              <span class="text-secondary text-sm">{{ log.action }}</span>
+            {% endif %}
+          </td>
+          <td class="text-secondary text-sm">{{ log.detail or '—' }}</td>
+          <td class="font-mono text-muted" style="font-size:0.75rem;">{{ log.ip_address or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if not logs %}
+  <div class="empty-state">
+    <div class="empty-state-icon">◷</div>
+    <p>No activity recorded yet</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

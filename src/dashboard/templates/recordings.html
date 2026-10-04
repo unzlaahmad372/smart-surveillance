@@ -1,0 +1,199 @@
+{% extends "base.html" %}
+{% block title %}Recordings{% endblock %}
+{% block title_display %}Recordings{% endblock %}
+{% block content %}
+
+<!-- Disk Warning -->
+<div id="diskWarningBanner" class="alert-banner warning mb-4" style="display:none;">
+  <span>⚠</span>
+  <span id="diskWarningText"></span>
+</div>
+
+<!-- Stats + Mode Control -->
+<div class="grid-2 mb-6" style="align-items:start;">
+  <div class="card">
+    <div class="section-header"><div class="section-title">Recording Mode</div></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
+      <button onclick="setMode('off')"        id="btn-off"        class="btn btn-secondary">Off</button>
+      <button onclick="setMode('continuous')" id="btn-continuous" class="btn btn-secondary">Continuous</button>
+      <button onclick="setMode('event')"      id="btn-event"      class="btn btn-secondary">Event Only</button>
+    </div>
+    <div class="text-xs text-muted">
+      <strong>Continuous</strong> — records all footage in hourly segments.<br>
+      <strong>Event Only</strong> — records {{ '10s before + 20s after' }} high/critical detections only.
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="section-header"><div class="section-title">Storage</div></div>
+    <div style="display:flex;flex-direction:column;gap:10px;">
+      <div class="flex justify-between">
+        <span class="text-xs text-muted">Total Clips</span>
+        <span class="text-xs font-mono">{{ stats.count }}</span>
+      </div>
+      <div class="flex justify-between">
+        <span class="text-xs text-muted">Total Size</span>
+        <span class="text-xs font-mono">{{ "%.1f"|format(stats.total_bytes / 1e9) }} GB</span>
+      </div>
+      <div class="flex justify-between">
+        <span class="text-xs text-muted">Disk Free</span>
+        <span class="text-xs font-mono {% if disk_percent > 90 %}text-red{% elif disk_percent > 75 %}text-amber{% else %}text-green{% endif %}">
+          {{ disk_free_gb }} GB ({{ disk_percent }}% used)
+        </span>
+      </div>
+      <div class="divider"></div>
+      <div class="flex items-center gap-2">
+        <label class="text-xs text-muted" style="white-space:nowrap;">Retention (days)</label>
+        <input type="number" id="retentionInput" value="{{ retention_days }}" min="1" max="365"
+               class="form-control" style="width:80px;padding:4px 8px;font-size:0.8rem;">
+        <button onclick="setRetention()" class="btn btn-ghost btn-sm">Apply</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Video Player -->
+<div class="card mb-6" id="playerCard" style="display:none;">
+  <div class="section-header">
+    <div>
+      <div class="section-title">Playback</div>
+      <div class="section-sub" id="playerTitle"></div>
+    </div>
+    <button onclick="closePlayer()" class="btn btn-ghost btn-sm">✕ Close</button>
+  </div>
+  <video id="videoPlayer" controls style="width:100%;border-radius:8px;background:#050810;"
+         preload="metadata"></video>
+</div>
+
+<!-- Filter + Recordings Grid -->
+<div class="card">
+  <div class="section-header">
+    <div>
+      <div class="section-title">Recordings</div>
+      <div class="section-sub">{{ recordings|length }} clips</div>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <a href="/recordings"                  class="btn btn-ghost btn-sm {% if not filter_mode %}active{% endif %}">All</a>
+      <a href="/recordings?mode=continuous"  class="btn btn-ghost btn-sm {% if filter_mode=='continuous' %}active{% endif %}">Continuous</a>
+      <a href="/recordings?mode=event"       class="btn btn-ghost btn-sm {% if filter_mode=='event' %}active{% endif %}">Events</a>
+    </div>
+  </div>
+
+  {% if recordings %}
+  <div class="rec-grid">
+    {% for r in recordings %}
+    <div class="rec-card">
+      <div class="rec-thumb" onclick="playRecording({{ r.id }}, '{{ r.filename }}')">
+        <img src="/recordings/thumbnail/{{ r.id }}" alt="thumbnail"
+             onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
+        <div class="rec-thumb-fallback" style="display:none;">◉</div>
+        <div class="rec-play-overlay">▶</div>
+        <span class="rec-mode-badge {% if r.mode == 'continuous' %}badge-info{% else %}badge-high{% endif %}">
+          {{ r.mode }}
+        </span>
+      </div>
+      <div class="rec-info">
+        <div class="rec-filename">{{ r.filename }}</div>
+        <div class="rec-meta">
+          <span>{{ "%.1f"|format(r.size_bytes / 1e6) }} MB</span>
+          <span>{{ r.started_at[5:16] if r.started_at else '' }}</span>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <button onclick="playRecording({{ r.id }}, '{{ r.filename }}')"
+                  class="btn btn-ghost btn-sm" style="flex:1;">▶ Play</button>
+          <button onclick="confirmDelete('/recordings/delete/{{ r.id }}')"
+                  class="btn btn-danger btn-sm">✕</button>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <div class="empty-state-icon">◉</div>
+    <p>No recordings yet — enable a recording mode above</p>
+  </div>
+  {% endif %}
+</div>
+
+<!-- Delete Modal -->
+<div class="modal-overlay" id="deleteModal">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Delete Recording</div>
+      <button onclick="closeModal('deleteModal')" class="btn btn-ghost btn-sm">✕</button>
+    </div>
+    <p class="text-secondary text-sm" style="margin-bottom:16px;">This will permanently delete the video file.</p>
+    <form id="deleteForm" method="post">
+      <div class="form-group">
+        <label class="form-label">Admin Password</label>
+        <input type="password" name="admin_password" class="form-control" required>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button type="button" onclick="closeModal('deleteModal')" class="btn btn-ghost">Cancel</button>
+        <button type="submit" class="btn btn-danger">Delete</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+// Highlight active mode button
+const currentMode = "{{ recording_mode }}";
+['off','continuous','event'].forEach(m => {
+  const btn = document.getElementById('btn-' + m);
+  if (btn) btn.className = m === currentMode ? 'btn btn-primary' : 'btn btn-secondary';
+});
+
+async function setMode(mode) {
+  const fd = new FormData(); fd.append('mode', mode);
+  await fetch('/api/recording-mode', {method:'POST', body:fd});
+  ['off','continuous','event'].forEach(m => {
+    document.getElementById('btn-' + m).className = m === mode ? 'btn btn-primary' : 'btn btn-secondary';
+  });
+}
+
+async function setRetention() {
+  const days = document.getElementById('retentionInput').value;
+  const fd = new FormData(); fd.append('days', days);
+  const res = await fetch('/api/recording-retention', {method:'POST', body:fd});
+  if (res.ok) {
+    const el = document.getElementById('retentionInput');
+    el.style.borderColor = 'var(--accent-green)';
+    setTimeout(() => el.style.borderColor = '', 1500);
+  }
+}
+
+function playRecording(id, filename) {
+  const player = document.getElementById('videoPlayer');
+  player.src = '/recordings/play/' + id;
+  document.getElementById('playerTitle').textContent = filename;
+  document.getElementById('playerCard').style.display = 'block';
+  player.play();
+  document.getElementById('playerCard').scrollIntoView({behavior:'smooth'});
+}
+
+function closePlayer() {
+  const player = document.getElementById('videoPlayer');
+  player.pause();
+  player.src = '';
+  document.getElementById('playerCard').style.display = 'none';
+}
+
+// Poll disk warning
+async function checkDiskWarning() {
+  try {
+    const d = await (await fetch('/api/health')).json();
+    const banner = document.getElementById('diskWarningBanner');
+    if (d.disk_warning) {
+      document.getElementById('diskWarningText').textContent = d.disk_warning;
+      banner.style.display = 'flex';
+    } else {
+      banner.style.display = 'none';
+    }
+  } catch(e) {}
+}
+checkDiskWarning();
+setInterval(checkDiskWarning, 30000);
+</script>
+{% endblock %}

@@ -1,48 +1,148 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>OmniGuard - {% block title %}Dashboard{% endblock %}</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: 'Segoe UI', sans-serif; background: #1a1a2e; color: #eee; }
-        .navbar { background: #16213e; padding: 15px 30px; display: flex; justify-content: space-between; align-items: center; }
-        .navbar h1 { color: #00d4ff; font-size: 1.4rem; }
-        .navbar nav a { color: #ccc; text-decoration: none; margin-left: 20px; }
-        .navbar nav a:hover { color: #00d4ff; }
-        .container { max-width: 1200px; margin: 30px auto; padding: 0 20px; }
-        .card { background: #16213e; border-radius: 10px; padding: 25px; margin-bottom: 20px; }
-        .btn { background: #00d4ff; color: #000; border: none; padding: 10px 20px; border-radius: 5px; cursor: pointer; font-weight: bold; }
-        .btn:hover { background: #00b8d4; }
-        .btn-danger { background: #ff4757; color: #fff; }
-        table { width: 100%; border-collapse: collapse; margin-top: 15px; }
-        th, td { padding: 10px; text-align: left; border-bottom: 1px solid #2a2a4a; }
-        th { color: #00d4ff; }
-        input, select { padding: 10px; border-radius: 5px; border: 1px solid #333; background: #0f3460; color: #eee; width: 100%; margin-bottom: 10px; }
-        .alert-badge { padding: 3px 8px; border-radius: 3px; font-size: 0.8rem; }
-        .badge-critical { background: #ff4757; }
-        .badge-high { background: #ff6b35; }
-        .badge-low { background: #ffa502; color: #000; }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OmniGuard — {% block title %}Dashboard{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/omniguard.css">
 </head>
 <body>
-    <div class="navbar">
-        <h1>🛡️ OmniGuard</h1>
-        <nav>
-            {% block nav %}
-            <a href="/">Dashboard</a>
-            <a href="/live">Live Feed</a>
-            <a href="/detections">Detections</a>
-            <a href="/alerts">Alerts</a>
-            <a href="/users">Users</a>
-            <a href="/settings">Settings</a>
-            <a href="/logout">Logout</a>
-            {% endblock %}
-        </nav>
+
+<div class="app-shell">
+
+  <!-- Sidebar overlay (mobile) -->
+  <div class="sidebar-overlay" id="sidebarOverlay" onclick="closeSidebar()"></div>
+
+  <!-- Sidebar -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-logo">
+      <div class="sidebar-logo-icon">🛡</div>
+      <span class="sidebar-logo-text">OmniGuard</span>
     </div>
-    <div class="container">
-        {% block content %}{% endblock %}
+
+    <nav class="sidebar-nav">
+      <span class="nav-section-label">Monitor</span>
+      <a href="/" class="nav-item {% if request.url.path == '/' %}active{% endif %}">
+        <span class="nav-icon">⬡</span> Dashboard
+      </a>
+      <a href="/live" class="nav-item {% if request.url.path == '/live' %}active{% endif %}">
+        <span class="nav-icon">◉</span> Live Feed
+      </a>
+      <a href="/detections" class="nav-item {% if request.url.path == '/detections' %}active{% endif %}">
+        <span class="nav-icon">◈</span> Detections
+      </a>
+      <a href="/alerts" class="nav-item {% if request.url.path == '/alerts' %}active{% endif %}">
+        <span class="nav-icon">◬</span> Alerts
+      </a>
+
+      <span class="nav-section-label">Manage</span>
+      <a href="/users" class="nav-item {% if request.url.path == '/users' %}active{% endif %}">
+        <span class="nav-icon">◎</span> Users
+      </a>
+      <a href="/recordings" class="nav-item {% if request.url.path == '/recordings' %}active{% endif %}">
+        <span class="nav-icon">◉</span> Recordings
+      </a>
+      <a href="/evidence-manager" class="nav-item {% if request.url.path == '/evidence-manager' %}active{% endif %}">
+        <span class="nav-icon">◫</span> Evidence
+      </a>
+      <a href="/activity" class="nav-item {% if request.url.path == '/activity' %}active{% endif %}">
+        <span class="nav-icon">◷</span> Activity
+      </a>
+
+      <span class="nav-section-label">System</span>
+      <a href="/settings" class="nav-item {% if request.url.path == '/settings' %}active{% endif %}">
+        <span class="nav-icon">◌</span> Settings
+      </a>
+      <a href="/admin-users" class="nav-item {% if request.url.path == '/admin-users' %}active{% endif %}">
+        <span class="nav-icon">◉</span> Admins
+      </a>
+      <a href="/help" class="nav-item {% if request.url.path == '/help' %}active{% endif %}">
+        <span class="nav-icon">◎</span> Help
+      </a>
+    </nav>
+
+    <div class="sidebar-footer">
+      <div id="sidebarMode" class="sidebar-mode-pill">
+        <span id="sidebarModeDot" class="mode-dot"></span>
+        <span id="sidebarModeLabel">—</span>
+      </div>
+      <a href="/logout" class="nav-item">
+        <span class="nav-icon">⇥</span> Sign Out
+      </a>
     </div>
+  </aside>
+
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="sidebar-toggle" onclick="toggleSidebar()" aria-label="Toggle menu">☰</button>
+      <span class="topbar-title">{% block title_display %}{% block title2 %}{% endblock %}{% endblock %}</span>
+    </div>
+    <div class="topbar-right">
+      <span class="topbar-time" id="topbarClock"></span>
+      <div class="topbar-user">
+        <div class="user-avatar" id="userAvatarInitial">A</div>
+        <span id="topbarUsername">Admin</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="main-content">
+    {% block content %}{% endblock %}
+  </main>
+
+</div>
+
+<script>
+  // Mode pill
+  async function refreshModePill() {
+    try {
+      const d = await (await fetch('/api/health')).json();
+      const on = d.visitor_mode;
+      document.getElementById('sidebarModeDot').style.background = on ? 'var(--accent-amber, #f6ad55)' : 'var(--accent-green, #68d391)';
+      document.getElementById('sidebarModeLabel').textContent = on ? 'Guest Mode' : 'Armed';
+    } catch(e) {}
+  }
+  refreshModePill();
+  setInterval(refreshModePill, 5000);
+
+  // Clock
+  function updateClock() {
+    const now = new Date();
+    document.getElementById('topbarClock').textContent =
+      now.toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short'}) + '  ' +
+      now.toLocaleTimeString('en-GB', {hour:'2-digit', minute:'2-digit'});
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
+
+  // Sidebar
+  function toggleSidebar() {
+    document.getElementById('sidebar').classList.toggle('open');
+    document.getElementById('sidebarOverlay').classList.toggle('open');
+  }
+  function closeSidebar() {
+    document.getElementById('sidebar').classList.remove('open');
+    document.getElementById('sidebarOverlay').classList.remove('open');
+  }
+
+  // Modal helper
+  function openModal(id) { document.getElementById(id).classList.add('open'); }
+  function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+  // Generic delete modal
+  function confirmDelete(action) {
+    const m = document.getElementById('deleteModal');
+    if (!m) return;
+    m.querySelector('form').action = action;
+    m.querySelector('input[type=password]').value = '';
+    openModal('deleteModal');
+    setTimeout(() => m.querySelector('input[type=password]').focus(), 100);
+  }
+</script>
+
 </body>
 </html>

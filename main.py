@@ -1,10 +1,19 @@
 """OmniGuard: Intelligent Home Security System - Main Entry Point"""
 
 import os
+os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+os.environ.setdefault("ABSL_MIN_LOG_LEVEL", "3")
+
+import warnings
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+warnings.filterwarnings("ignore", message=".*sparse_softmax_cross_entropy.*")
 import cv2
 import time
+import queue
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
@@ -25,15 +34,20 @@ logging.basicConfig(
         logging.StreamHandler(),
     ],
 )
+logging.getLogger("tensorflow").setLevel(logging.ERROR)
+logging.getLogger("absl").setLevel(logging.ERROR)
+logging.getLogger("asyncio").setLevel(logging.CRITICAL)
 logger = logging.getLogger(__name__)
 
 from src.camera.camera import Camera
 from src.detection.detector import Detector
 from src.face_recognition.recognizer import FaceRecognizer
 from src.decision_engine.engine import DecisionEngine
+from src.decision_engine.event_tracker import EventTracker
 from src.notifications.notifier import NotificationManager
-from src.storage.database import init_db, log_detection, log_alert, update_detection, get_detection_stats
+from src.storage.database import init_db, log_detection, log_alert, get_detection_stats, backup_db
 from src.dashboard.app import app, setup_default_admin, set_instances
+from src.recording.recorder import Recorder
 
 
 def load_config():
@@ -53,180 +67,192 @@ def save_evidence(frame, detection_class):
     return str(path)
 
 
-class EventTracker:
-    """Tracks active detection events for deduplication.
-    
-    Industry standard: one log entry per presence session.
-    Same object in same area within the dedup window = same event.
+def surveillance_loop(camera, detector, face_recognizer, engine, notifier, recorder=None, stop_event=None, dedup_windows=None, detect_every=3):
+    """Main surveillance loop.
+
+    Architecture:
+      - Detection thread:      reads raw frames, runs 3 YOLO models IN PARALLEL via ThreadPoolExecutor
+      - Post-processing thread: face recog + decision engine + DB + notifications (off hot path)
+      - Stream encoder thread: already running inside Camera, serves JPEG at 20fps independently
     """
+    logger.info("Surveillance loop started (detect_every=%d, imgsz=320).", detect_every)
 
-    def __init__(self, dedup_windows=None):
-        self.dedup_windows = dedup_windows or {
-            "person": 15,
-            "fire": 10,
-            "weapon": 10,
-        }
-        # {event_key: {"det_id", "confidence", "last_seen", "evidence_path"}}
-        self.active_events = {}
-
-    def _event_key(self, detection_class, person_name=None):
-        """Generate a unique key for deduplication."""
-        if detection_class == "person" and person_name:
-            return f"{detection_class}:{person_name}"
-        return detection_class
-
-    def is_duplicate(self, detection_class, person_name=None):
-        """Check if this detection is part of an active event."""
-        key = self._event_key(detection_class, person_name)
-        event = self.active_events.get(key)
-        if event is None:
-            return False
-        window = self.dedup_windows.get(detection_class, 15)
-        return (time.time() - event["last_seen"]) < window
-
-    def start_event(self, detection_class, det_id, confidence, person_name=None, evidence_path=None):
-        """Register a new detection event."""
-        key = self._event_key(detection_class, person_name)
-        self.active_events[key] = {
-            "det_id": det_id,
-            "max_confidence": confidence,
-            "last_seen": time.time(),
-            "evidence_path": evidence_path,
-        }
-
-    def update_event(self, detection_class, confidence, person_name=None, evidence_path=None):
-        """Update an active event with new data. Returns det_id if updated."""
-        key = self._event_key(detection_class, person_name)
-        event = self.active_events.get(key)
-        if event is None:
-            return None
-
-        event["last_seen"] = time.time()
-        new_evidence = None
-
-        # Keep best evidence (highest confidence frame)
-        if confidence > event["max_confidence"]:
-            event["max_confidence"] = confidence
-            new_evidence = evidence_path
-
-        update_detection(event["det_id"], confidence, new_evidence)
-        return event["det_id"]
-
-    def cleanup_expired(self):
-        """Remove events that have expired their dedup window."""
-        now = time.time()
-        expired = [
-            key for key, ev in self.active_events.items()
-            if (now - ev["last_seen"]) > self.dedup_windows.get(key.split(":")[0], 15)
-        ]
-        for key in expired:
-            del self.active_events[key]
-
-
-def surveillance_loop(camera, detector, face_recognizer, engine, notifier, dedup_windows=None):
-    """Main surveillance processing loop with event-based deduplication."""
-    logger.info("Surveillance loop started.")
     tracker = EventTracker(dedup_windows)
+    post_queue = queue.Queue(maxsize=5)
+    frame_count = 0
+    last_detections = []
 
-    while True:
-        frame = camera.read_frame()
-        if frame is None:
-            time.sleep(0.1)
-            continue
+    if stop_event is None:
+        stop_event = threading.Event()
 
-        h, w = frame.shape[:2]
-
-        # Run YOLOv8 detection
-        detections = detector.detect(frame)
-
-        # Cleanup expired events periodically
-        tracker.cleanup_expired()
-
-        for det in detections:
-            # Face recognition for person detections
-            face_result = None
-            if det["class"] == "person":
-                face_result = face_recognizer.identify(frame, bbox=det["bbox"])
-
-            # Decision engine evaluation (ROI + confidence + auth check only)
-            decision = engine.evaluate(det, face_result)
-
-            person_name = face_result["name"] if face_result else None
-            is_auth = face_result["authorized"] if face_result else False
-            severity = decision["threat_level"]
-
-            # Skip noise (low confidence / out of ROI / duplicate suppressed by engine)
-            if severity == "none" and not is_auth:
+    # ── Post-processing thread (face recog + DB + notifications) ─────────────
+    def post_processing_worker():
+        while not stop_event.is_set():
+            try:
+                frame, detections, h, w = post_queue.get(timeout=1)
+            except queue.Empty:
                 continue
+            tracker.cleanup_expired()
 
-            # --- Event Deduplication ---
-            if tracker.is_duplicate(det["class"], person_name):
-                # Same event still active — just update last_seen & best frame
-                tracker.update_event(
-                    det["class"], det["confidence"], person_name
+            for det in detections:
+                face_result = None
+                if det["class"] == "person":
+                    face_result = face_recognizer.identify(frame, bbox=det["bbox"])
+
+                decision = engine.evaluate(det, face_result)
+                person_name = face_result["name"] if face_result else None
+                is_auth = face_result["authorized"] if face_result else False
+                severity = decision["threat_level"]
+
+                if severity == "none" and not is_auth:
+                    continue
+
+                if tracker.is_duplicate(det["class"], person_name):
+                    tracker.update_event(det["class"], det["confidence"], person_name)
+                    continue
+
+                evidence_path = None
+                action_taken = None
+                if is_auth:
+                    action_taken = "authorized_access"
+                elif severity in ("high", "critical"):
+                    evidence_path = save_evidence(frame, det["class"])
+                    action_taken = "alert_triggered"
+                    if recorder:
+                        recorder.trigger_event(det_id)
+                else:
+                    action_taken = "logged"
+
+                threat_type = (
+                    "intrusion" if det["class"] == "person" and not is_auth else
+                    "fire_hazard" if det["class"] == "fire" else
+                    "armed_threat" if det["class"] == "weapon" else None
                 )
+
+                det_id = log_detection(
+                    detection_class=det["class"],
+                    confidence=det["confidence"],
+                    severity=severity if severity != "none" else "info",
+                    threat_type=threat_type,
+                    is_authorized=is_auth,
+                    person_name=person_name,
+                    in_roi=engine.is_in_roi(det["bbox"]),
+                    bbox=det["bbox"],
+                    frame_size=(w, h),
+                    evidence_path=evidence_path,
+                    action_taken=action_taken,
+                )
+                tracker.start_event(det["class"], det_id, det["confidence"], person_name, evidence_path)
+
+                if severity in ("high", "critical") and not is_auth:
+                    subject = f"{severity.upper()}: {decision['reason']}"
+                    body = (
+                        f"Threat Type: {threat_type}\nDetection: {det['class']}\n"
+                        f"Confidence: {det['confidence']:.2f}\nSeverity: {severity}\n"
+                        f"Time: {time.strftime('%Y-%m-%d %H:%M:%S')}\nReason: {decision['reason']}"
+                    )
+                    sent_via = notifier.notify(subject, body, evidence_path)
+                    if sent_via:
+                        log_alert(det_id, det["class"], severity, decision["reason"], ",".join(sent_via))
+                    logger.warning("ALERT [%s] %s: %s", severity.upper(), threat_type, decision["reason"])
+
+    threading.Thread(target=post_processing_worker, daemon=True, name="post-proc").start()
+
+    # ── Detection loop (hot path — only inference + annotation) ──────────────
+    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="yolo") as pool:
+        while not stop_event.is_set():
+            frame = camera.read_frame()
+            if frame is None:
+                time.sleep(0.01)
                 continue
 
-            # --- New Event: log it ---
-            evidence_path = None
-            action_taken = None
+            h, w = frame.shape[:2]
+            frame_count += 1
 
-            if is_auth:
-                action_taken = "authorized_access"
-            elif severity in ("high", "critical"):
-                evidence_path = save_evidence(frame, det["class"])
-                action_taken = "alert_triggered"
+            if frame_count % detect_every == 0:
+                # Run all 3 models in parallel
+                try:
+                    f_person = pool.submit(detector._detect_person, frame)
+                    f_fire   = pool.submit(detector._detect_fire,   frame)
+                    f_weapon = pool.submit(detector._detect_weapon, frame)
+                except RuntimeError:
+                    break  # executor shut down, exit cleanly
+                detections = f_person.result() + f_fire.result() + f_weapon.result()
+                last_detections = detections
+
+                # Push to post-processing (non-blocking, drop if full)
+                try:
+                    post_queue.put_nowait((frame.copy(), detections, h, w))
+                except queue.Full:
+                    pass
             else:
-                action_taken = "logged"
+                detections = last_detections
 
-            threat_type = None
-            if det["class"] == "person" and not is_auth:
-                threat_type = "intrusion"
-            elif det["class"] == "fire":
-                threat_type = "fire_hazard"
-            elif det["class"] == "weapon":
-                threat_type = "armed_threat"
+            # Annotate and push to stream encoder
+            annotated = detector.draw_detections(frame, detections)
+            camera.set_annotated_frame(annotated)
+            if recorder:
+                recorder.push_frame(annotated)
 
-            det_id = log_detection(
-                detection_class=det["class"],
-                confidence=det["confidence"],
-                severity=severity if severity != "none" else "info",
-                threat_type=threat_type,
-                is_authorized=is_auth,
-                person_name=person_name,
-                in_roi=engine.is_in_roi(det["bbox"]),
-                bbox=det["bbox"],
-                frame_size=(w, h),
-                evidence_path=evidence_path,
-                action_taken=action_taken,
-            )
 
-            # Register in tracker
-            tracker.start_event(det["class"], det_id, det["confidence"], person_name, evidence_path)
+def generate_self_signed_cert(cert_path, key_path):
+    """Generate a self-signed TLS certificate valid for 10 years."""
+    from cryptography import x509
+    from cryptography.x509.oid import NameOID
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    import datetime, ipaddress
 
-            # Send notifications for high/critical threats
-            if severity in ("high", "critical") and not is_auth:
-                subject = f"{severity.upper()}: {decision['reason']}"
-                body = (
-                    f"Threat Type: {threat_type}\n"
-                    f"Detection: {det['class']}\n"
-                    f"Confidence: {det['confidence']:.2f}\n"
-                    f"Severity: {severity}\n"
-                    f"Location: bbox {det['bbox']}\n"
-                    f"Time: {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
-                    f"Reason: {decision['reason']}"
-                )
-                sent_via = notifier.notify(subject, body, evidence_path)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, u"OmniGuard")])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(datetime.datetime.utcnow())
+        .not_valid_after(datetime.datetime.utcnow() + datetime.timedelta(days=3650))
+        .add_extension(x509.SubjectAlternativeName([
+            x509.DNSName(u"localhost"),
+            x509.IPAddress(ipaddress.IPv4Address("127.0.0.1")),
+        ]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    cert_path.parent.mkdir(parents=True, exist_ok=True)
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    ))
+    logger.info("Self-signed TLS certificate generated: %s", cert_path)
 
-                if sent_via:
-                    log_alert(det_id, det["class"], severity, decision["reason"], ",".join(sent_via))
 
-                logger.warning("ALERT [%s] %s: %s", severity.upper(), threat_type, decision["reason"])
+def start_backup_scheduler(interval_hours=6, keep_last=7, backup_dir="data/backups"):
+    """Background thread: auto-backup DB every interval_hours, keep last N copies."""
+    backup_path = Path(backup_dir)
+    backup_path.mkdir(parents=True, exist_ok=True)
 
-        # Draw detections on frame (for live feed)
-        detector.draw_detections(frame, detections)
+    def _run():
+        while True:
+            time.sleep(interval_hours * 3600)
+            try:
+                import datetime
+                ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                dest = backup_path / f"omniguard_{ts}.db"
+                backup_db(dest)
+                logger.info("Auto-backup saved: %s", dest)
+                # Prune old backups — keep only the most recent `keep_last`
+                backups = sorted(backup_path.glob("omniguard_*.db"))
+                for old in backups[:-keep_last]:
+                    old.unlink()
+                    logger.info("Pruned old backup: %s", old)
+            except Exception as e:
+                logger.error("Auto-backup failed: %s", e)
 
-        time.sleep(0.03)  # ~30 FPS
+    threading.Thread(target=_run, daemon=True, name="backup-scheduler").start()
+    logger.info("Backup scheduler started (every %dh, keep last %d).", interval_hours, keep_last)
 
 
 def main():
@@ -240,11 +266,21 @@ def main():
     det_cfg = config.get("detection", {})
     roi_cfg = config.get("roi", {})
     engine_cfg = config.get("decision_engine", {})
+    backup_cfg = config.get("backup", {})
+    rec_cfg = config.get("recording", {})
 
     # Initialize database
     init_db()
     setup_default_admin()
     logger.info("Database initialized.")
+
+    # Start auto-backup scheduler
+    if backup_cfg.get("enabled", True):
+        start_backup_scheduler(
+            interval_hours=backup_cfg.get("interval_hours", 6),
+            keep_last=backup_cfg.get("keep_last", 7),
+            backup_dir=backup_cfg.get("backup_dir", "data/backups"),
+        )
 
     # Initialize camera (laptop webcam)
     camera = Camera(
@@ -257,6 +293,8 @@ def main():
     # Initialize YOLOv8 detector
     detector = Detector(
         model_path=det_cfg.get("model_path", "models/omniguard_yolov8.pt"),
+        fire_model_path=det_cfg.get("fire_model_path", "models/fire_detector.pt"),
+        weapon_model_path=det_cfg.get("weapon_model_path", "models/weapon_detector.pt"),
         confidence=det_cfg.get("confidence_threshold", 0.5),
     )
     detector.load_model()
@@ -286,26 +324,93 @@ def main():
     # Initialize notifications
     notifier = NotificationManager()
 
+    # Sync runtime settings from DB (persisted from previous session)
+    from src.storage.database import get_setting
+    if get_setting("visitor_mode", "off") == "on":
+        engine.set_visitor_mode(True)
+    saved_conf = get_setting("confidence_threshold")
+    if saved_conf:
+        engine.set_confidence(float(saved_conf))
+    # Sync notification credentials from DB → env vars
+    _notif_map = {
+        "smtp_username": "SMTP_USERNAME", "smtp_password": "SMTP_PASSWORD",
+        "email_recipient": "EMAIL_RECIPIENT", "smtp_server": "SMTP_SERVER",
+        "smtp_port": "SMTP_PORT", "twilio_sid": "TWILIO_ACCOUNT_SID",
+        "twilio_token": "TWILIO_AUTH_TOKEN", "twilio_from": "TWILIO_PHONE_FROM",
+        "twilio_to": "TWILIO_PHONE_TO",
+    }
+    for db_key, env_key in _notif_map.items():
+        val = get_setting(db_key)
+        if val:
+            os.environ[env_key] = val
+
+    # Initialize recorder
+    from src.storage.database import log_recording
+    def _on_segment_saved(path, mode, detection_id=None):
+        size = path.stat().st_size if path.exists() else 0
+        log_recording(path.name, str(path), mode, detection_id, size)
+
+    recorder = Recorder(
+        recordings_dir=rec_cfg.get("recordings_dir", "data/recordings"),
+        mode=get_setting("recording_mode", rec_cfg.get("mode", "off")),
+        segment_minutes=rec_cfg.get("segment_minutes", 60),
+        retention_days=rec_cfg.get("retention_days", 30),
+        pre_event_seconds=rec_cfg.get("pre_event_seconds", 10),
+        post_event_seconds=rec_cfg.get("post_event_seconds", 20),
+        on_segment_saved=_on_segment_saved,
+    )
+    recorder.start()
+
     # Pass instances to dashboard
-    set_instances(camera, detector, engine, face_recognizer)
+    set_instances(camera, detector, engine, face_recognizer, recorder)
+
+    stop_event = threading.Event()
 
     # Start surveillance loop in background thread
     surveillance_thread = threading.Thread(
         target=surveillance_loop,
         args=(camera, detector, face_recognizer, engine, notifier),
-        kwargs={"dedup_windows": engine_cfg.get("dedup_windows")},
+        kwargs={
+            "recorder": recorder,
+            "stop_event": stop_event,
+            "dedup_windows": engine_cfg.get("dedup_windows"),
+            "detect_every": det_cfg.get("detect_every", 3),
+        },
         daemon=True,
     )
     surveillance_thread.start()
     logger.info("Surveillance loop running in background.")
+
+    # Register shutdown handler to stop threads before interpreter finalizes
+    @app.on_event("shutdown")
+    async def _on_shutdown():
+        logger.info("Shutting down surveillance threads...")
+        stop_event.set()
+        recorder.stop()
+        camera.stop()
+        face_recognizer.shutdown()
+        surveillance_thread.join(timeout=3)
+        logger.info("Surveillance threads stopped.")
 
     # Start FastAPI dashboard
     dashboard_cfg = config.get("dashboard", {})
     host = dashboard_cfg.get("host", "0.0.0.0")
     port = dashboard_cfg.get("port", 8000)
 
-    logger.info("Dashboard starting at http://%s:%d", host, port)
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    ssl_cfg = config.get("ssl", {})
+    ssl_enabled = ssl_cfg.get("enabled", False)
+    cert_file = Path(ssl_cfg.get("cert_file", "certs/cert.pem"))
+    key_file = Path(ssl_cfg.get("key_file", "certs/key.pem"))
+
+    if ssl_enabled and (not cert_file.exists() or not key_file.exists()):
+        generate_self_signed_cert(cert_file, key_file)
+
+    logger.info("Dashboard starting at %s://%s:%d", "https" if ssl_enabled else "http", host, port)
+    uvicorn.run(
+        app, host=host, port=port, log_level="info",
+        ssl_certfile=str(cert_file) if ssl_enabled else None,
+        ssl_keyfile=str(key_file) if ssl_enabled else None,
+    )
 
 
 if __name__ == "__main__":

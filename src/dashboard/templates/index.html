@@ -1,26 +1,276 @@
 {% extends "base.html" %}
 {% block title %}Dashboard{% endblock %}
+{% block title_display %}Dashboard{% endblock %}
 {% block content %}
-<div class="card">
-    <h2>Welcome, {{ user }}</h2>
-    <p style="margin-top: 10px; color: #aaa;">OmniGuard Intelligent Home Security System is active.</p>
+
+<!-- Security Hero -->
+<div class="security-hero {% if stats.critical > 0 %}alert-state{% elif stats.high > 0 %}warning-state{% else %}secure{% endif %}">
+  <div>
+    <div class="hero-status-label">System Status</div>
+    <div class="hero-status-value {% if stats.critical > 0 %}alert-state{% elif stats.high > 0 %}warning-state{% else %}secure{% endif %}">
+      {% if stats.critical > 0 %}ALERT{% elif stats.high > 0 %}ATTENTION{% else %}SECURE{% endif %}
+    </div>
+    <div class="hero-status-sub">
+      {% if stats.critical > 0 %}Critical threats detected — immediate action required
+      {% elif stats.high > 0 %}High severity events require review
+      {% else %}All systems operational · No active threats
+      {% endif %}
+    </div>
+  </div>
+  <div class="hero-meta">
+    <div class="hero-meta-item">
+      <div class="hero-meta-value">{{ stats.today }}</div>
+      <div class="hero-meta-label">Today</div>
+    </div>
+    <div class="hero-meta-item">
+      <div class="hero-meta-value">{{ stats.critical }}</div>
+      <div class="hero-meta-label">Critical</div>
+    </div>
+    <div class="hero-meta-item">
+      <div class="hero-meta-value">{{ stats.high }}</div>
+      <div class="hero-meta-label">High</div>
+    </div>
+    <div class="hero-meta-item">
+      <div class="hero-meta-value">{{ stats.total }}</div>
+      <div class="hero-meta-label">Total</div>
+    </div>
+    <div class="hero-meta-item">
+      <div class="hero-meta-value" style="font-size:1rem;">
+        {% if camera_ok %}<span class="text-green">●</span>{% else %}<span class="text-red">●</span>{% endif %}
+      </div>
+      <div class="hero-meta-label">Camera</div>
+    </div>
+  </div>
 </div>
 
-<div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px;">
-    <div class="card" style="text-align: center;">
-        <h3 style="color: #00d4ff;">📹</h3>
-        <p>Live Monitoring</p>
-        <a href="/live" class="btn" style="display: inline-block; margin-top: 10px;">View Feed</a>
-    </div>
-    <div class="card" style="text-align: center;">
-        <h3 style="color: #00d4ff;">🔍</h3>
-        <p>Detection History</p>
-        <a href="/detections" class="btn" style="display: inline-block; margin-top: 10px;">View Logs</a>
-    </div>
-    <div class="card" style="text-align: center;">
-        <h3 style="color: #00d4ff;">⚠️</h3>
-        <p>Alert History</p>
-        <a href="/alerts" class="btn" style="display: inline-block; margin-top: 10px;">View Alerts</a>
-    </div>
+<!-- Visitor Mode Banner -->
+<div id="visitorBanner" class="alert-banner warning mb-4" style="display:none;">
+  <span>◈</span>
+  <span><strong>Visitor Mode Active</strong> — Unknown person alerts are suppressed. Detections are logged only.</span>
 </div>
+
+<!-- Status Cards -->
+<div class="grid-4 mb-6">
+  <div class="status-card">
+    <div class="status-card-icon {% if camera_ok %}green{% else %}red{% endif %}">
+      {% if camera_ok %}◉{% else %}◎{% endif %}
+    </div>
+    <div class="status-card-body">
+      <div class="status-card-title">Camera</div>
+      <div class="status-card-value {% if camera_ok %}text-green{% else %}text-red{% endif %}">
+        {% if camera_ok %}Online{% else %}Offline{% endif %}
+      </div>
+      <div class="status-card-sub">Primary feed</div>
+    </div>
+  </div>
+
+  <div class="status-card">
+    <div class="status-card-icon {% if stats.critical > 0 %}red{% elif stats.high > 0 %}amber{% else %}green{% endif %}">◬</div>
+    <div class="status-card-body">
+      <div class="status-card-title">Threat Level</div>
+      <div class="status-card-value {% if stats.critical > 0 %}text-red{% elif stats.high > 0 %}text-amber{% else %}text-green{% endif %}">
+        {% if stats.critical > 0 %}Critical{% elif stats.high > 0 %}Elevated{% else %}Normal{% endif %}
+      </div>
+      <div class="status-card-sub">{{ stats.critical }} critical · {{ stats.high }} high</div>
+    </div>
+  </div>
+
+  <div class="status-card">
+    <div class="status-card-icon cyan">◈</div>
+    <div class="status-card-body">
+      <div class="status-card-title">Detection Mode</div>
+      <div class="status-card-value text-cyan">Active</div>
+      <div class="status-card-sub">Person · Fire · Weapon</div>
+    </div>
+  </div>
+
+  <div class="status-card" id="modeCard">
+    <div class="status-card-icon" id="modeIcon">◎</div>
+    <div class="status-card-body">
+      <div class="status-card-title">Visitor Mode</div>
+      <div class="status-card-value" id="modeValue">—</div>
+      <div class="status-card-sub" id="modeSub">—</div>
+      <button class="btn btn-ghost btn-sm" style="margin-top:6px;font-size:0.7rem;padding:3px 8px;" onclick="toggleMode()">Toggle</button>
+    </div>
+  </div>
+</div>
+
+<!-- Chart + Health -->
+<div class="grid-2 mb-6" style="grid-template-columns: 2fr 1fr;">
+  <div class="card">
+    <div class="section-header">
+      <div>
+        <div class="section-title">Detection Activity</div>
+        <div class="section-sub">Last 24 hours</div>
+      </div>
+    </div>
+    <canvas id="detChart" height="90"></canvas>
+  </div>
+
+  <div class="card">
+    <div class="section-header">
+      <div class="section-title">System Health</div>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:14px;">
+      <div>
+        <div class="flex justify-between mb-1">
+          <span class="text-xs text-secondary">CPU</span>
+          <span class="text-xs font-mono" id="cpuVal">—</span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill cyan" id="cpuBar" style="width:0%"></div></div>
+      </div>
+      <div>
+        <div class="flex justify-between mb-1">
+          <span class="text-xs text-secondary">Memory</span>
+          <span class="text-xs font-mono" id="ramVal">—</span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill green" id="ramBar" style="width:0%"></div></div>
+      </div>
+      <div>
+        <div class="flex justify-between mb-1">
+          <span class="text-xs text-secondary">Disk</span>
+          <span class="text-xs font-mono" id="diskVal">—</span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill amber" id="diskBar" style="width:0%"></div></div>
+      </div>
+      <div class="divider"></div>
+      <div class="flex justify-between items-center">
+        <span class="text-xs text-secondary">Unacked Alerts</span>
+        <span class="text-sm font-bold text-red" id="unackedVal">—</span>
+      </div>
+      <div class="flex justify-between items-center">
+        <span class="text-xs text-secondary">Camera</span>
+        <span id="healthCam" class="text-xs">—</span>
+      </div>
+      <div id="diskWarnRow" style="display:none;">
+        <div class="divider"></div>
+        <div class="text-xs text-amber" id="diskWarnText"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Recent Events -->
+<div class="card">
+  <div class="section-header">
+    <div>
+      <div class="section-title">Recent Events</div>
+      <div class="section-sub">Latest detections</div>
+    </div>
+    <a href="/detections" class="btn btn-ghost btn-sm">View all →</a>
+  </div>
+
+  {% if recent %}
+  <div class="timeline">
+    {% for d in recent %}
+    <div class="timeline-item">
+      <div class="timeline-time">{{ d.timestamp[11:16] if d.timestamp else '—' }}</div>
+      <div class="timeline-dot-col">
+        <div class="timeline-dot
+          {% if d.severity == 'critical' %}dot-red
+          {% elif d.severity == 'high' %}dot-amber
+          {% elif d.severity == 'low' %}dot-cyan
+          {% else %}dot-muted{% endif %}">
+        </div>
+      </div>
+      <div class="timeline-body">
+        <div class="timeline-event">
+          {% if d.detection_class == 'person' %}◎{% elif d.detection_class == 'fire' %}◈{% else %}◬{% endif %}
+          {{ d.detection_class | capitalize }}
+          {% if d.threat_type %} — {{ d.threat_type | replace('_',' ') | title }}{% endif %}
+          <span class="badge badge-{{ d.severity }}" style="margin-left:6px;">{{ d.severity }}</span>
+        </div>
+        <div class="timeline-detail">
+          {% if d.is_authorized %}<span class="text-green">✓ {{ d.person_name }}</span>
+          {% elif d.person_name %}<span class="text-red">✗ {{ d.person_name }}</span>
+          {% endif %}
+          {{ d.action_taken | replace('_',' ') if d.action_taken else '' }}
+          · {{ d.timestamp[:10] if d.timestamp else '' }}
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <div class="empty-state-icon">◈</div>
+    <p>No events recorded yet</p>
+  </div>
+  {% endif %}
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+async function loadChart() {
+  const res = await fetch('/api/chart');
+  const data = await res.json();
+  const labels = Object.keys(data).map(h => h + ':00');
+  const values = Object.values(data);
+  new Chart(document.getElementById('detChart'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{
+        data: values,
+        backgroundColor: 'rgba(0,212,255,0.2)',
+        borderColor: 'rgba(0,212,255,0.6)',
+        borderWidth: 1,
+        borderRadius: 3,
+      }]
+    },
+    options: {
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: '#4a5568', font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.04)' } },
+        y: { ticks: { color: '#4a5568', font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.04)' }, beginAtZero: true }
+      }
+    }
+  });
+}
+
+async function loadHealth() {
+  try {
+    const d = await (await fetch('/api/health')).json();
+    document.getElementById('cpuVal').textContent = d.cpu + '%';
+    document.getElementById('cpuBar').style.width = d.cpu + '%';
+    document.getElementById('ramVal').textContent = d.ram + '%';
+    document.getElementById('ramBar').style.width = d.ram + '%';
+    document.getElementById('diskVal').textContent = d.disk + '%';
+    document.getElementById('diskBar').style.width = d.disk + '%';
+    document.getElementById('unackedVal').textContent = d.unacked_alerts;
+    document.getElementById('healthCam').innerHTML = d.camera
+      ? '<span class="text-green">● Online</span>'
+      : '<span class="text-red">● Offline</span>';
+    // Disk warning
+    const warnRow = document.getElementById('diskWarnRow');
+    if (d.disk_warning) {
+      document.getElementById('diskWarnText').textContent = '⚠ ' + d.disk_warning;
+      warnRow.style.display = 'block';
+    } else {
+      warnRow.style.display = 'none';
+    }
+    // Update mode card
+    const on = d.visitor_mode;
+    document.getElementById('modeIcon').className = 'status-card-icon ' + (on ? 'amber' : 'green');
+    document.getElementById('modeValue').className = 'status-card-value ' + (on ? 'text-amber' : 'text-green');
+    document.getElementById('modeValue').textContent = on ? 'Enabled' : 'Disabled';
+    document.getElementById('modeSub').textContent = on ? 'Alerts suppressed' : 'Full alerting';
+    document.getElementById('visitorBanner').style.display = on ? 'flex' : 'none';
+  } catch(e) {}
+}
+
+async function toggleMode() {
+  try {
+    const health = await (await fetch('/api/health')).json();
+    const newMode = health.visitor_mode ? 'off' : 'on';
+    const fd = new FormData(); fd.append('mode', newMode);
+    await fetch('/api/mode', {method:'POST', body: fd});
+    loadHealth();
+  } catch(e) {}
+}
+
+loadChart();
+loadHealth();
+setInterval(loadHealth, 5000);
+</script>
 {% endblock %}

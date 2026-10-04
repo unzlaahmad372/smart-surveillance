@@ -1,29 +1,133 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <title>OmniGuard - Login</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: 'Segoe UI', sans-serif; background: #1a1a2e; color: #eee; display: flex; justify-content: center; align-items: center; height: 100vh; }
-        .login-box { background: #16213e; padding: 40px; border-radius: 10px; width: 350px; }
-        .login-box h2 { color: #00d4ff; margin-bottom: 25px; text-align: center; }
-        input { padding: 12px; border-radius: 5px; border: 1px solid #333; background: #0f3460; color: #eee; width: 100%; margin-bottom: 15px; }
-        .btn { background: #00d4ff; color: #000; border: none; padding: 12px; border-radius: 5px; cursor: pointer; font-weight: bold; width: 100%; }
-        .error { color: #ff4757; margin-bottom: 10px; text-align: center; }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OmniGuard — Sign In</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/omniguard.css">
+  <style>
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      background: var(--bg-base);
+      background-image:
+        radial-gradient(ellipse at 20% 50%, rgba(0,212,255,0.04) 0%, transparent 60%),
+        radial-gradient(ellipse at 80% 20%, rgba(0,102,255,0.04) 0%, transparent 60%);
+    }
+    .login-wrap {
+      width: 100%;
+      max-width: 380px;
+      padding: 20px;
+    }
+    .login-brand {
+      text-align: center;
+      margin-bottom: 32px;
+    }
+    .login-brand-icon {
+      width: 56px; height: 56px;
+      background: linear-gradient(135deg, var(--accent-cyan), #0066ff);
+      border-radius: 16px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1.6rem;
+      margin: 0 auto 14px;
+      box-shadow: 0 8px 32px rgba(0,212,255,0.2);
+    }
+    .login-brand-name {
+      font-size: 1.4rem;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+      color: var(--text-primary);
+    }
+    .login-brand-sub {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      margin-top: 4px;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+    .login-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-xl);
+      padding: 32px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.5), var(--shadow-glow);
+    }
+    .login-card h2 {
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 6px;
+    }
+    .login-card p {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-bottom: 24px;
+    }
+    .login-btn {
+      width: 100%;
+      padding: 12px;
+      background: var(--accent-cyan);
+      color: #000;
+      border: none;
+      border-radius: var(--radius-md);
+      font-size: 0.9rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all var(--transition);
+      margin-top: 4px;
+    }
+    .login-btn:hover {
+      background: #00bcd4;
+      box-shadow: 0 4px 20px rgba(0,212,255,0.3);
+      transform: translateY(-1px);
+    }
+    .login-footer {
+      text-align: center;
+      margin-top: 20px;
+      font-size: 0.72rem;
+      color: var(--text-muted);
+    }
+  </style>
 </head>
 <body>
-    <div class="login-box">
-        <h2>🛡️ OmniGuard</h2>
-        {% if error %}
-        <p class="error">{{ error }}</p>
-        {% endif %}
-        <form method="post" action="/login">
-            <input type="text" name="username" placeholder="Username" required>
-            <input type="password" name="password" placeholder="Password" required>
-            <button type="submit" class="btn">Login</button>
-        </form>
+  <div class="login-wrap">
+    <div class="login-brand">
+      <div class="login-brand-icon">🛡</div>
+      <div class="login-brand-name">OmniGuard</div>
+      <div class="login-brand-sub">Intelligent Home Security</div>
     </div>
+
+    <div class="login-card">
+      <h2>Welcome back</h2>
+      <p>Sign in to access your security dashboard</p>
+
+      {% if error %}
+      <div class="alert-banner danger" style="margin-bottom:16px;">
+        <span>⚠</span>
+        <span>{{ error }}</span>
+      </div>
+      {% endif %}
+
+      <form method="post" action="/login">
+        <div class="form-group">
+          <label class="form-label">Username</label>
+          <input type="text" name="username" class="form-control" placeholder="Enter username" required autofocus>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Password</label>
+          <input type="password" name="password" class="form-control" placeholder="Enter password" required>
+        </div>
+        <button type="submit" class="login-btn">Sign In</button>
+      </form>
+    </div>
+
+    <div class="login-footer">
+      Protected by OmniGuard Security System
+    </div>
+  </div>
 </body>
 </html>

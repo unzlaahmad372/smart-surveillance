@@ -1,95 +1,138 @@
 {% extends "base.html" %}
 {% block title %}Detections{% endblock %}
+{% block title_display %}Detections{% endblock %}
 {% block content %}
-<div class="card">
-    <h2>Detection Events</h2>
-    <div style="display: flex; gap: 15px; margin: 15px 0;">
-        <div style="background: #0f3460; padding: 15px; border-radius: 8px; text-align: center; flex: 1;">
-            <div style="font-size: 1.8rem; color: #00d4ff;">{{ stats.total }}</div>
-            <div style="color: #aaa; font-size: 0.85rem;">Total Events</div>
-        </div>
-        <div style="background: #0f3460; padding: 15px; border-radius: 8px; text-align: center; flex: 1;">
-            <div style="font-size: 1.8rem; color: #ff4757;">{{ stats.critical }}</div>
-            <div style="color: #aaa; font-size: 0.85rem;">Critical</div>
-        </div>
-        <div style="background: #0f3460; padding: 15px; border-radius: 8px; text-align: center; flex: 1;">
-            <div style="font-size: 1.8rem; color: #ff6b35;">{{ stats.high }}</div>
-            <div style="color: #aaa; font-size: 0.85rem;">High</div>
-        </div>
-        <div style="background: #0f3460; padding: 15px; border-radius: 8px; text-align: center; flex: 1;">
-            <div style="font-size: 1.8rem; color: #00e676;">{{ stats.today }}</div>
-            <div style="color: #aaa; font-size: 0.85rem;">Today</div>
-        </div>
-    </div>
 
-    <form method="get" action="/detections" style="display: flex; gap: 10px; margin-bottom: 15px;">
-        <select name="severity" style="width: auto;">
-            <option value="">All Severities</option>
-            <option value="critical" {% if filter_severity == "critical" %}selected{% endif %}>Critical</option>
-            <option value="high" {% if filter_severity == "high" %}selected{% endif %}>High</option>
-            <option value="low" {% if filter_severity == "low" %}selected{% endif %}>Low</option>
-            <option value="info" {% if filter_severity == "info" %}selected{% endif %}>Info</option>
-        </select>
-        <select name="detection_class" style="width: auto;">
-            <option value="">All Classes</option>
-            <option value="person" {% if filter_class == "person" %}selected{% endif %}>Person</option>
-            <option value="fire" {% if filter_class == "fire" %}selected{% endif %}>Fire</option>
-            <option value="weapon" {% if filter_class == "weapon" %}selected{% endif %}>Weapon</option>
-        </select>
-        <button type="submit" class="btn" style="padding: 8px 15px;">Filter</button>
-    </form>
-
-    <table>
-        <thead>
-            <tr>
-                <th>Event ID</th>
-                <th>Severity</th>
-                <th>Class</th>
-                <th>Threat</th>
-                <th>Confidence</th>
-                <th>Peak</th>
-                <th>Person</th>
-                <th>Action</th>
-                <th>First Seen</th>
-                <th>Last Seen</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for d in detections %}
-            <tr>
-                <td style="font-family: monospace; font-size: 0.75rem;">{{ d.event_id[:8] }}...</td>
-                <td>
-                    <span class="alert-badge badge-{{ d.severity }}">{{ d.severity | upper }}</span>
-                </td>
-                <td>{{ d.detection_class }}</td>
-                <td>{{ d.threat_type or "-" }}</td>
-                <td>{{ "%.1f%%"|format(d.confidence * 100) }}</td>
-                <td>{{ "%.1f%%"|format(d.max_confidence * 100) }}</td>
-                <td>
-                    {% if d.is_authorized %}
-                        <span style="color: #00e676;">✓ {{ d.person_name }}</span>
-                    {% elif d.person_name %}
-                        <span style="color: #ff4757;">✗ {{ d.person_name }}</span>
-                    {% else %}
-                        -
-                    {% endif %}
-                </td>
-                <td>{{ d.action_taken or "-" }}</td>
-                <td>{{ d.first_seen }}</td>
-                <td>{{ d.last_seen }}</td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-    {% if not detections %}
-    <p style="color: #aaa; margin-top: 15px;">No detection events recorded.</p>
-    {% endif %}
+<!-- Stats -->
+<div class="grid-4 mb-6">
+  <div class="metric-card">
+    <div class="metric-title">Total Events</div>
+    <div class="metric-value text-cyan">{{ stats.total }}</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-title">Critical</div>
+    <div class="metric-value text-red">{{ stats.critical }}</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-title">High</div>
+    <div class="metric-value text-amber">{{ stats.high }}</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-title">Today</div>
+    <div class="metric-value text-green">{{ stats.today }}</div>
+  </div>
 </div>
 
-<style>
-    .badge-info { background: #636e72; }
-    .badge-low { background: #ffa502; color: #000; }
-    .badge-high { background: #ff6b35; }
-    .badge-critical { background: #ff4757; }
-</style>
+<div class="card">
+  <div class="section-header">
+    <div>
+      <div class="section-title">Detection Events</div>
+      <div class="section-sub">All recorded detections</div>
+    </div>
+    <div class="flex gap-2">
+      <a href="/detections/export" class="btn btn-ghost btn-sm">⬇ Export CSV</a>
+      <button onclick="confirmDelete('/detections/clear')" class="btn btn-danger btn-sm">Clear All</button>
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <form method="get" action="/detections" style="display:flex; gap:10px; margin-bottom:16px; flex-wrap:wrap;">
+    <select name="severity" class="form-control" style="width:auto; min-width:140px;">
+      <option value="">All Severities</option>
+      <option value="critical" {% if filter_severity=="critical" %}selected{% endif %}>Critical</option>
+      <option value="high"     {% if filter_severity=="high"     %}selected{% endif %}>High</option>
+      <option value="low"      {% if filter_severity=="low"      %}selected{% endif %}>Low</option>
+      <option value="info"     {% if filter_severity=="info"     %}selected{% endif %}>Info</option>
+    </select>
+    <select name="detection_class" class="form-control" style="width:auto; min-width:140px;">
+      <option value="">All Classes</option>
+      <option value="person" {% if filter_class=="person" %}selected{% endif %}>Person</option>
+      <option value="fire"   {% if filter_class=="fire"   %}selected{% endif %}>Fire</option>
+      <option value="weapon" {% if filter_class=="weapon" %}selected{% endif %}>Weapon</option>
+    </select>
+    <button type="submit" class="btn btn-secondary btn-sm">Filter</button>
+  </form>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Severity</th>
+          <th>Class</th>
+          <th>Threat</th>
+          <th>Confidence</th>
+          <th>Person</th>
+          <th>Action</th>
+          <th>Evidence</th>
+          <th>Time</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in detections %}
+        <tr>
+          <td><span class="badge badge-{{ d.severity }}">{{ d.severity }}</span></td>
+          <td style="color:var(--text-primary); font-weight:500;">{{ d.detection_class }}</td>
+          <td>{{ d.threat_type | replace('_',' ') if d.threat_type else '—' }}</td>
+          <td class="font-mono">{{ "%.0f"|format(d.confidence * 100) }}%</td>
+          <td>
+            {% if d.is_authorized %}<span class="text-green">✓ {{ d.person_name }}</span>
+            {% elif d.person_name %}<span class="text-red">✗ {{ d.person_name }}</span>
+            {% else %}<span class="text-muted">—</span>{% endif %}
+          </td>
+          <td class="text-secondary">{{ d.action_taken | replace('_',' ') if d.action_taken else '—' }}</td>
+          <td>
+            {% if d.evidence_path %}
+            {% set fn = d.evidence_path.split('\\')[-1].split('/')[-1] %}
+            <a href="/evidence/{{ fn }}" target="_blank">
+              <img src="/evidence/{{ fn }}" style="height:32px; border-radius:4px; border:1px solid var(--border-subtle);">
+            </a>
+            {% else %}<span class="text-muted">—</span>{% endif %}
+          </td>
+          <td class="text-muted font-mono" style="font-size:0.75rem; white-space:nowrap;">{{ d.timestamp[:16] if d.timestamp else '—' }}</td>
+          <td>
+            <button onclick="confirmDelete('/detections/delete/{{ d.id }}')"
+                    style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:0.9rem;padding:4px;"
+                    title="Delete">✕</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if not detections %}
+  <div class="empty-state">
+    <div class="empty-state-icon">◈</div>
+    <p>No detection events recorded</p>
+  </div>
+  {% endif %}
+</div>
+
+<!-- Delete Modal -->
+<div class="modal-overlay" id="deleteModal">
+  <div class="modal">
+    <div class="modal-title text-red">Confirm Delete</div>
+    <div class="modal-sub">Enter your admin password to confirm this action.</div>
+    <form id="deleteForm" method="post">
+      <div class="form-group">
+        <label class="form-label">Admin Password</label>
+        <input type="password" name="admin_password" class="form-control" placeholder="••••••••" required>
+      </div>
+      <div class="modal-actions">
+        <button type="submit" class="btn btn-danger">Delete</button>
+        <button type="button" onclick="closeModal('deleteModal')" class="btn btn-secondary">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function confirmDelete(action) {
+  document.getElementById('deleteForm').action = action;
+  document.getElementById('deleteForm').querySelector('input[type=password]').value = '';
+  openModal('deleteModal');
+  setTimeout(() => document.getElementById('deleteForm').querySelector('input').focus(), 100);
+}
+</script>
 {% endblock %}

@@ -10,11 +10,10 @@ class DecisionEngine:
     def __init__(self, confidence_threshold=0.5, cooldown_seconds=30,
                  roi_coords=None, visitor_mode=False, visitor_cooldown=120):
         self.confidence_threshold = confidence_threshold
-        self.cooldown_seconds = cooldown_seconds
+        self.cooldown_seconds = cooldown_seconds  # kept for visitor_mode cooldown reference
         self.roi_coords = roi_coords  # [x1, y1, x2, y2] or None
         self.visitor_mode = visitor_mode
         self.visitor_cooldown = visitor_cooldown
-        self.last_alert_time = {}  # {detection_class: timestamp}
 
     def is_in_roi(self, bbox):
         """Check if detection bounding box is within the Region of Interest."""
@@ -33,16 +32,6 @@ class DecisionEngine:
     def passes_confidence(self, confidence):
         """Check if detection confidence meets threshold."""
         return confidence >= self.confidence_threshold
-
-    def is_duplicate(self, detection_class):
-        """Check if alert was recently sent for this class (cooldown)."""
-        cooldown = self.visitor_cooldown if self.visitor_mode else self.cooldown_seconds
-        last_time = self.last_alert_time.get(detection_class)
-
-        if last_time is None:
-            return False
-
-        return (time.time() - last_time) < cooldown
 
     def evaluate(self, detection, face_result=None):
         """
@@ -93,12 +82,17 @@ class DecisionEngine:
                 face_result=face_result,
             )
 
-        # Unknown person
-        if self.is_duplicate("person"):
-            return self._result(False, "Duplicate alert suppressed", "low", detection)
-
-        self.last_alert_time["person"] = time.time()
+        # Unknown person — visitor mode downgrades severity and suppresses alerts
         name = face_result["name"] if face_result else "Unidentified"
+        if self.visitor_mode:
+            return self._result(
+                False,
+                f"Visitor mode: unknown person logged only ({name})",
+                "low",
+                detection,
+                face_result=face_result,
+            )
+
         return self._result(
             True,
             f"Unknown person detected: {name}",
@@ -109,12 +103,6 @@ class DecisionEngine:
 
     def _evaluate_threat(self, detection, threat_level, message):
         """Evaluate fire/weapon detection."""
-        det_class = detection["class"]
-
-        if self.is_duplicate(det_class):
-            return self._result(False, "Duplicate alert suppressed", threat_level, detection)
-
-        self.last_alert_time[det_class] = time.time()
         return self._result(True, message, threat_level, detection)
 
     def _result(self, should_alert, reason, threat_level, detection, face_result=None):

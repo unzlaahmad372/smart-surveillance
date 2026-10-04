@@ -1,32 +1,96 @@
 {% extends "base.html" %}
 {% block title %}Alerts{% endblock %}
+{% block title_display %}Alerts{% endblock %}
 {% block content %}
+
 <div class="card">
-    <h2>Alert History</h2>
+  <div class="section-header">
+    <div>
+      <div class="section-title">Alert History</div>
+      <div class="section-sub">Security notifications sent</div>
+    </div>
+    <button onclick="confirmDelete('/alerts/clear')" class="btn btn-danger btn-sm">Clear All</button>
+  </div>
+
+  <div class="table-wrap">
     <table>
-        <thead>
-            <tr>
-                <th>ID</th>
-                <th>Type</th>
-                <th>Message</th>
-                <th>Sent Via</th>
-                <th>Time</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for a in alerts %}
-            <tr>
-                <td>{{ a.id }}</td>
-                <td><span class="alert-badge badge-{{ 'critical' if 'fire' in a.alert_type or 'weapon' in a.alert_type else 'high' }}">{{ a.alert_type }}</span></td>
-                <td>{{ a.message }}</td>
-                <td>{{ a.sent_via }}</td>
-                <td>{{ a.sent_at }}</td>
-            </tr>
-            {% endfor %}
-        </tbody>
+      <thead>
+        <tr>
+          <th>Severity</th>
+          <th>Type</th>
+          <th>Message</th>
+          <th>Sent Via</th>
+          <th>Time</th>
+          <th>Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in alerts %}
+        <tr>
+          <td><span class="badge badge-{{ a.severity or 'high' }}">{{ (a.severity or 'high') }}</span></td>
+          <td style="color:var(--text-primary); font-weight:500;">{{ a.alert_type }}</td>
+          <td class="text-secondary">{{ a.message or '—' }}</td>
+          <td>
+            {% if a.sent_via %}
+              {% for ch in a.sent_via.split(',') %}
+              <span class="badge badge-info" style="margin-right:3px;">{{ ch.strip() }}</span>
+              {% endfor %}
+            {% else %}<span class="text-muted">—</span>{% endif %}
+          </td>
+          <td class="text-muted font-mono" style="font-size:0.75rem; white-space:nowrap;">{{ a.sent_at[:16] if a.sent_at else '—' }}</td>
+          <td>
+            {% if a.acknowledged %}
+            <span class="badge badge-secure">✓ Acked</span>
+            {% else %}
+            <form method="post" action="/alerts/acknowledge/{{ a.id }}" style="display:inline;">
+              <button type="submit" class="btn btn-ghost btn-sm">Acknowledge</button>
+            </form>
+            {% endif %}
+          </td>
+          <td>
+            <button onclick="confirmDelete('/alerts/delete/{{ a.id }}')"
+                    style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:0.9rem;padding:4px;"
+                    title="Delete">✕</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
     </table>
-    {% if not alerts %}
-    <p style="color: #aaa; margin-top: 15px;">No alert records found.</p>
-    {% endif %}
+  </div>
+
+  {% if not alerts %}
+  <div class="empty-state">
+    <div class="empty-state-icon">◬</div>
+    <p>No alerts recorded</p>
+  </div>
+  {% endif %}
 </div>
+
+<!-- Delete Modal -->
+<div class="modal-overlay" id="deleteModal">
+  <div class="modal">
+    <div class="modal-title text-red">Confirm Delete</div>
+    <div class="modal-sub">Enter your admin password to confirm.</div>
+    <form id="deleteForm" method="post">
+      <div class="form-group">
+        <label class="form-label">Admin Password</label>
+        <input type="password" name="admin_password" class="form-control" placeholder="••••••••" required>
+      </div>
+      <div class="modal-actions">
+        <button type="submit" class="btn btn-danger">Delete</button>
+        <button type="button" onclick="closeModal('deleteModal')" class="btn btn-secondary">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function confirmDelete(action) {
+  document.getElementById('deleteForm').action = action;
+  document.getElementById('deleteForm').querySelector('input[type=password]').value = '';
+  openModal('deleteModal');
+  setTimeout(() => document.getElementById('deleteForm').querySelector('input').focus(), 100);
+}
+</script>
 {% endblock %}

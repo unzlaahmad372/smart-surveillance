@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}ROI Editor{% endblock %}
+{% block title_display %}ROI Editor{% endblock %}
+{% block content %}
+
+<div class="grid-2" style="grid-template-columns:1fr 300px; align-items:start;">
+
+  <div class="card" style="padding:0; overflow:hidden;">
+    <div style="padding:14px 18px; border-bottom:1px solid var(--border-subtle);">
+      <div class="section-title">Live Snapshot</div>
+      <div class="section-sub">Click and drag to draw the Region of Interest</div>
+    </div>
+    <div style="padding:16px; background:#050810;">
+      <canvas id="roiCanvas" style="border:1px solid var(--border-default); border-radius:var(--radius-md); cursor:crosshair; max-width:100%; display:block;"></canvas>
+      <p class="text-xs text-muted" style="margin-top:8px;">Drag to draw · Release to confirm · Only detections inside this area trigger alerts</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="section-title" style="margin-bottom:16px;">ROI Coordinates</div>
+    <form method="post" action="/roi-editor/save" id="roiForm">
+      <div class="form-group">
+        <label class="form-label">X1 (left)</label>
+        <input type="number" name="x1" id="x1" class="form-control" value="{{ roi_coords[0] if roi_coords else 0 }}" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Y1 (top)</label>
+        <input type="number" name="y1" id="y1" class="form-control" value="{{ roi_coords[1] if roi_coords else 0 }}" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">X2 (right)</label>
+        <input type="number" name="x2" id="x2" class="form-control" value="{{ roi_coords[2] if roi_coords else 1280 }}" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Y2 (bottom)</label>
+        <input type="number" name="y2" id="y2" class="form-control" value="{{ roi_coords[3] if roi_coords else 720 }}" required>
+      </div>
+      <button type="submit" class="btn btn-primary btn-block">Save ROI</button>
+    </form>
+    <button onclick="clearROI()" class="btn btn-ghost btn-block" style="margin-top:8px;">Clear ROI</button>
+  </div>
+
+</div>
+
+<script>
+const canvas = document.getElementById('roiCanvas');
+const ctx = canvas.getContext('2d');
+let img = new Image();
+let startX, startY, drawing = false;
+let scaleX = 1, scaleY = 1;
+
+img.onload = function() {
+  canvas.width = img.width;
+  canvas.height = img.height;
+  const maxW = canvas.parentElement.clientWidth - 32;
+  if (img.width > maxW) {
+    scaleX = maxW / img.width;
+    scaleY = scaleX;
+    canvas.style.width = maxW + 'px';
+    canvas.style.height = (img.height * scaleY) + 'px';
+  }
+  drawAll();
+};
+img.src = '/video_feed_snapshot';
+
+function drawAll() {
+  ctx.drawImage(img, 0, 0);
+  const x1 = parseInt(document.getElementById('x1').value) || 0;
+  const y1 = parseInt(document.getElementById('y1').value) || 0;
+  const x2 = parseInt(document.getElementById('x2').value) || 0;
+  const y2 = parseInt(document.getElementById('y2').value) || 0;
+  if (x2 > x1 && y2 > y1) {
+    ctx.strokeStyle = '#00d4ff';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 4]);
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.fillStyle = 'rgba(0,212,255,0.08)';
+    ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+  }
+}
+
+function getCanvasPos(e) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: Math.round((e.clientX - rect.left) / scaleX),
+    y: Math.round((e.clientY - rect.top) / scaleY)
+  };
+}
+
+canvas.addEventListener('mousedown', e => {
+  const pos = getCanvasPos(e);
+  startX = pos.x; startY = pos.y; drawing = true;
+});
+canvas.addEventListener('mousemove', e => {
+  if (!drawing) return;
+  const pos = getCanvasPos(e);
+  document.getElementById('x1').value = Math.min(startX, pos.x);
+  document.getElementById('y1').value = Math.min(startY, pos.y);
+  document.getElementById('x2').value = Math.max(startX, pos.x);
+  document.getElementById('y2').value = Math.max(startY, pos.y);
+  ctx.drawImage(img, 0, 0);
+  ctx.strokeStyle = '#00d4ff';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 4]);
+  ctx.strokeRect(Math.min(startX, pos.x), Math.min(startY, pos.y),
+                 Math.abs(pos.x - startX), Math.abs(pos.y - startY));
+});
+canvas.addEventListener('mouseup', () => { drawing = false; drawAll(); });
+
+function clearROI() {
+  ['x1','y1','x2','y2'].forEach(id => document.getElementById(id).value = 0);
+  ctx.drawImage(img, 0, 0);
+}
+</script>
+{% endblock %}
