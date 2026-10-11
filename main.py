@@ -37,7 +37,17 @@ logging.basicConfig(
 logging.getLogger("tensorflow").setLevel(logging.ERROR)
 logging.getLogger("absl").setLevel(logging.ERROR)
 logging.getLogger("asyncio").setLevel(logging.CRITICAL)
+logging.getLogger("uvicorn.error").setLevel(logging.CRITICAL)
 logger = logging.getLogger(__name__)
+
+# ── Colored detection log helper ─────────────────────────────────────────────
+COLORS = {
+    "person":  "\033[92m",   # green
+    "fire":    "\033[91m",   # red
+    "weapon":  "\033[95m",   # magenta
+    "alert":   "\033[93m",   # yellow
+    "reset":   "\033[0m",
+}
 
 from src.camera.camera import Camera
 from src.detection.detector import Detector
@@ -45,9 +55,10 @@ from src.face_recognition.recognizer import FaceRecognizer
 from src.decision_engine.engine import DecisionEngine
 from src.decision_engine.event_tracker import EventTracker
 from src.notifications.notifier import NotificationManager
-from src.storage.database import init_db, log_detection, log_alert, get_detection_stats, backup_db
-from src.dashboard.app import app, setup_default_admin, set_instances
+from src.storage.database import init_db, log_detection, log_alert, get_detection_stats, backup_db, get_setting, set_setting
+from src.dashboard.app import app, setup_default_admin, set_instances, update_current_detections, console_log_enabled, apply_log_level
 from src.recording.recorder import Recorder
+from src.decision_engine.arm_scheduler import ArmScheduler
 
 
 def load_config():
@@ -78,88 +89,101 @@ def surveillance_loop(camera, detector, face_recognizer, engine, notifier, recor
     logger.info("Surveillance loop started (detect_every=%d, imgsz=320).", detect_every)
 
     tracker = EventTracker(dedup_windows)
-    post_queue = queue.Queue(maxsize=5)
+    post_queue = queue.Queue(maxsize=20)
     frame_count = 0
     last_detections = []
 
     if stop_event is None:
         stop_event = threading.Event()
 
-    # ── Post-processing thread (face recog + DB + notifications) ─────────────
+    # ── Shared helper: log + notify after decision ───────────────────────────
+    def _process_det(frame, det, face_result, h, w):
+        tracker.cleanup_expired()
+        decision = engine.evaluate(det, face_result)
+        person_name = face_result["name"] if face_result else None
+        is_auth = face_result["authorized"] if face_result else False
+        severity = decision["threat_level"]
+
+        if severity == "none" and not is_auth:
+            return
+        if tracker.is_duplicate(det["class"], person_name):
+            tracker.update_event(det["class"], det["confidence"], person_name)
+            return
+
+        logger.info("Processing detection: class=%s severity=%s", det["class"], severity)
+
+        evidence_path = None
+        if is_auth:
+            action_taken = "authorized_access"
+        elif severity in ("high", "critical"):
+            evidence_path = save_evidence(frame, det["class"])
+            action_taken = "alert_triggered"
+        else:
+            action_taken = "logged"
+
+        threat_type = (
+            "intrusion" if det["class"] == "person" and not is_auth else
+            "fire_hazard" if det["class"] == "fire" else
+            "armed_threat" if det["class"] == "weapon" else None
+        )
+
+        det_id = log_detection(
+            detection_class=det["class"],
+            confidence=det["confidence"],
+            severity=severity if severity != "none" else "info",
+            threat_type=threat_type,
+            is_authorized=is_auth,
+            person_name=person_name,
+            in_roi=engine.is_in_roi(det["bbox"]),
+            bbox=det["bbox"],
+            frame_size=(w, h),
+            evidence_path=evidence_path,
+            action_taken=action_taken,
+        )
+        tracker.start_event(det["class"], det_id, det["confidence"], person_name, evidence_path)
+
+        if recorder and severity in ("high", "critical") and not is_auth:
+            recorder.trigger_event(det_id)
+
+        if severity in ("high", "critical") and not is_auth:
+            subject = f"{severity.upper()}: {decision['reason']}"
+            body = (
+                f"Threat Type: {threat_type}\nDetection: {det['class']}\n"
+                f"Confidence: {det['confidence']:.2f}\nSeverity: {severity}\n"
+                f"Time: {time.strftime('%Y-%m-%d %H:%M:%S')}\nReason: {decision['reason']}"
+            )
+            sent_via = notifier.notify(subject, body, evidence_path)
+            if sent_via:
+                log_alert(det_id, det["class"], severity, decision["reason"], ",".join(sent_via))
+            logger.warning("ALERT [%s] %s: %s", severity.upper(), threat_type, decision["reason"])
+            if console_log_enabled():
+                print(f"{COLORS['alert']}[ALERT] {severity.upper()} — {threat_type}: {decision['reason']}{COLORS['reset']}", flush=True)
+
+    # ── Post-processing thread (weapon/fire: immediate; person: async face recog) ──
+    face_recog_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="face")
+
     def post_processing_worker():
         while not stop_event.is_set():
             try:
                 frame, detections, h, w = post_queue.get(timeout=1)
             except queue.Empty:
                 continue
-            tracker.cleanup_expired()
 
             for det in detections:
-                face_result = None
                 if det["class"] == "person":
-                    face_result = face_recognizer.identify(frame, bbox=det["bbox"])
-
-                decision = engine.evaluate(det, face_result)
-                person_name = face_result["name"] if face_result else None
-                is_auth = face_result["authorized"] if face_result else False
-                severity = decision["threat_level"]
-
-                if severity == "none" and not is_auth:
-                    continue
-
-                if tracker.is_duplicate(det["class"], person_name):
-                    tracker.update_event(det["class"], det["confidence"], person_name)
-                    continue
-
-                evidence_path = None
-                action_taken = None
-                if is_auth:
-                    action_taken = "authorized_access"
-                elif severity in ("high", "critical"):
-                    evidence_path = save_evidence(frame, det["class"])
-                    action_taken = "alert_triggered"
-                    if recorder:
-                        recorder.trigger_event(det_id)
-                else:
-                    action_taken = "logged"
-
-                threat_type = (
-                    "intrusion" if det["class"] == "person" and not is_auth else
-                    "fire_hazard" if det["class"] == "fire" else
-                    "armed_threat" if det["class"] == "weapon" else None
-                )
-
-                det_id = log_detection(
-                    detection_class=det["class"],
-                    confidence=det["confidence"],
-                    severity=severity if severity != "none" else "info",
-                    threat_type=threat_type,
-                    is_authorized=is_auth,
-                    person_name=person_name,
-                    in_roi=engine.is_in_roi(det["bbox"]),
-                    bbox=det["bbox"],
-                    frame_size=(w, h),
-                    evidence_path=evidence_path,
-                    action_taken=action_taken,
-                )
-                tracker.start_event(det["class"], det_id, det["confidence"], person_name, evidence_path)
-
-                if severity in ("high", "critical") and not is_auth:
-                    subject = f"{severity.upper()}: {decision['reason']}"
-                    body = (
-                        f"Threat Type: {threat_type}\nDetection: {det['class']}\n"
-                        f"Confidence: {det['confidence']:.2f}\nSeverity: {severity}\n"
-                        f"Time: {time.strftime('%Y-%m-%d %H:%M:%S')}\nReason: {decision['reason']}"
+                    _frame, _det, _h, _w = frame, det, h, w
+                    face_recog_pool.submit(
+                        lambda f=_frame, d=_det, hh=_h, ww=_w: _process_det(
+                            f, d, face_recognizer.identify(f, bbox=d["bbox"]), hh, ww
+                        )
                     )
-                    sent_via = notifier.notify(subject, body, evidence_path)
-                    if sent_via:
-                        log_alert(det_id, det["class"], severity, decision["reason"], ",".join(sent_via))
-                    logger.warning("ALERT [%s] %s: %s", severity.upper(), threat_type, decision["reason"])
+                else:
+                    _process_det(frame, det, None, h, w)
 
     threading.Thread(target=post_processing_worker, daemon=True, name="post-proc").start()
 
-    # ── Detection loop (hot path — only inference + annotation) ──────────────
-    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="yolo") as pool:
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="face") as face_recog_pool, \
+         ThreadPoolExecutor(max_workers=3, thread_name_prefix="yolo") as pool:
         while not stop_event.is_set():
             frame = camera.read_frame()
             if frame is None:
@@ -170,17 +194,24 @@ def surveillance_loop(camera, detector, face_recognizer, engine, notifier, recor
             frame_count += 1
 
             if frame_count % detect_every == 0:
-                # Run all 3 models in parallel
                 try:
-                    f_person = pool.submit(detector._detect_person, frame)
+                    f_pw     = pool.submit(detector._detect_person_and_weapon, frame) if detector._weapon_model_has_person() else None
+                    f_person = pool.submit(detector._detect_person, frame) if not detector._weapon_model_has_person() else None
                     f_fire   = pool.submit(detector._detect_fire,   frame)
-                    f_weapon = pool.submit(detector._detect_weapon, frame)
+                    f_weapon = pool.submit(detector._detect_weapon, frame) if not detector._weapon_model_has_person() else None
                 except RuntimeError:
-                    break  # executor shut down, exit cleanly
-                detections = f_person.result() + f_fire.result() + f_weapon.result()
+                    break
+                if f_pw:
+                    persons, weapons = f_pw.result()
+                    detections = persons + f_fire.result() + weapons
+                else:
+                    detections = f_person.result() + f_fire.result() + f_weapon.result()
                 last_detections = detections
 
-                # Push to post-processing (non-blocking, drop if full)
+                if console_log_enabled():
+                    for det in detections:
+                        print(f"{COLORS.get(det['class'], '')}[{det['class'].upper()}]{COLORS['reset']} conf={det['confidence']:.2f}", flush=True)
+
                 try:
                     post_queue.put_nowait((frame.copy(), detections, h, w))
                 except queue.Full:
@@ -188,9 +219,9 @@ def surveillance_loop(camera, detector, face_recognizer, engine, notifier, recor
             else:
                 detections = last_detections
 
-            # Annotate and push to stream encoder
             annotated = detector.draw_detections(frame, detections)
             camera.set_annotated_frame(annotated)
+            update_current_detections(detections)
             if recorder:
                 recorder.push_frame(annotated)
 
@@ -325,9 +356,9 @@ def main():
     notifier = NotificationManager()
 
     # Sync runtime settings from DB (persisted from previous session)
-    from src.storage.database import get_setting
     if get_setting("visitor_mode", "off") == "on":
         engine.set_visitor_mode(True)
+    apply_log_level(get_setting("log_level", "INFO"))
     saved_conf = get_setting("confidence_threshold")
     if saved_conf:
         engine.set_confidence(float(saved_conf))
@@ -362,7 +393,9 @@ def main():
     recorder.start()
 
     # Pass instances to dashboard
-    set_instances(camera, detector, engine, face_recognizer, recorder)
+    arm_scheduler = ArmScheduler(engine, set_setting, get_setting)
+    arm_scheduler.start()
+    set_instances(camera, detector, engine, face_recognizer, recorder, arm_scheduler)
 
     stop_event = threading.Event()
 

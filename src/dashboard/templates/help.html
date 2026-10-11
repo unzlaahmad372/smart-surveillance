@@ -9,16 +9,21 @@
   <div class="card" style="position:sticky;top:80px;">
     <div class="card-title" style="margin-bottom:12px;">Contents</div>
     <nav style="display:flex;flex-direction:column;gap:2px;">
-      <a href="#quickstart" class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🚀 Quick Start</a>
-      <a href="#ip-webcam"  class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📱 IP Webcam</a>
-      <a href="#email"      class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📧 Email Alerts</a>
-      <a href="#sms"        class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">💬 SMS Alerts</a>
-      <a href="#faces"      class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">👤 Face Registration</a>
-      <a href="#roi"        class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📌 ROI Setup</a>
-      <a href="#backup"     class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">💾 Backup & Restore</a>
-      <a href="#multiuser"  class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">👥 Multi-User</a>
-      <a href="#trouble"    class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🔧 Troubleshooting</a>
-      <a href="#commands"   class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">⌨ Commands</a>
+      <a href="#quickstart"  class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🚀 Quick Start</a>
+      <a href="#ip-webcam"   class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📱 IP Webcam</a>
+      <a href="#detection"   class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🎯 Detection</a>
+      <a href="#faces"       class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">👤 Face Registration</a>
+      <a href="#visitor"     class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🚶 Visitor Mode</a>
+      <a href="#schedule"    class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🕐 Arm Schedule</a>
+      <a href="#roi"         class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📌 ROI Setup</a>
+      <a href="#recording"   class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🎥 Recording</a>
+      <a href="#email"       class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📧 Email Alerts</a>
+      <a href="#sms"         class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">💬 SMS Alerts</a>
+      <a href="#logging"     class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📋 Logging</a>
+      <a href="#backup"      class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">💾 Backup & Restore</a>
+      <a href="#multiuser"   class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">👥 Multi-User</a>
+      <a href="#trouble"     class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🔧 Troubleshooting</a>
+      <a href="#commands"    class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">⌨ Commands</a>
     </nav>
   </div>
 
@@ -30,9 +35,11 @@
       <ol style="padding-left:18px;display:flex;flex-direction:column;gap:8px;">
         <li class="text-secondary text-sm">Copy <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">.env.example</code> to <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">.env</code> and set <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">SECRET_KEY</code> and <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">ADMIN_PASSWORD</code>.</li>
         <li class="text-secondary text-sm">Install dependencies: <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">pip install -r requirements.txt</code></li>
-        <li class="text-secondary text-sm">Start the system: <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">python main.py</code></li>
+        <li class="text-secondary text-sm">Place <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">fire_smoke.pt</code> and <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">weaponDetection.pt</code> in <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">models/</code>.</li>
+        <li class="text-secondary text-sm">Start: <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">python main.py</code></li>
         <li class="text-secondary text-sm">Open <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">http://localhost:8000</code> and log in.</li>
         <li class="text-secondary text-sm">Go to <strong style="color:var(--text-primary);">Settings → Camera Source</strong> to configure your camera.</li>
+        <li class="text-secondary text-sm">Add authorized faces under <strong style="color:var(--text-primary);">Users</strong> so known people are not flagged as intruders.</li>
       </ol>
     </div>
 
@@ -45,9 +52,7 @@
         <li class="text-secondary text-sm">Ensure phone and PC are on the <strong style="color:var(--text-primary);">same WiFi network</strong>.</li>
         <li class="text-secondary text-sm">In Settings → Camera Source enter: <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">http://192.168.1.5:8080/video</code></li>
       </ol>
-      <div class="alert-banner info">
-        <span>ℹ</span><span>Test the URL in your browser first — you should see the phone feed before trying it in OmniGuard.</span>
-      </div>
+      <div class="alert-banner info"><span>ℹ</span><span>Test the URL in your browser first — you should see the phone feed before trying it in OmniGuard.</span></div>
       <details style="margin-top:12px;">
         <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;">Not connecting?</summary>
         <ul style="padding-left:18px;margin-top:8px;display:flex;flex-direction:column;gap:6px;">
@@ -58,17 +63,99 @@
       </details>
     </div>
 
+    <div class="card" id="detection">
+      <div class="section-title" style="margin-bottom:14px;">🎯 Detection Pipeline</div>
+      <p class="text-secondary text-sm" style="margin-bottom:12px;">OmniGuard runs three YOLO models in parallel on every detection frame:</p>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
+        <div style="background:var(--bg-secondary);border-radius:6px;padding:10px 14px;">
+          <div style="font-size:0.85rem;font-weight:600;color:var(--accent-green);margin-bottom:4px;">👤 Person — weaponDetection.pt</div>
+          <div class="text-secondary text-sm">Detects people. Each person crop is passed to DeepFace for identity verification. Authorized users are logged silently. Unknown persons trigger a <strong style="color:var(--text-primary);">HIGH</strong> alert.</div>
+        </div>
+        <div style="background:var(--bg-secondary);border-radius:6px;padding:10px 14px;">
+          <div style="font-size:0.85rem;font-weight:600;color:var(--accent-red);margin-bottom:4px;">🔥 Fire / Smoke — fire_smoke.pt</div>
+          <div class="text-secondary text-sm">Detects fire and smoke. Always triggers a <strong style="color:var(--text-primary);">CRITICAL</strong> alert regardless of visitor mode or ROI.</div>
+        </div>
+        <div style="background:var(--bg-secondary);border-radius:6px;padding:10px 14px;">
+          <div style="font-size:0.85rem;font-weight:600;color:var(--accent-purple);margin-bottom:4px;">🔫 Weapon — weaponDetection.pt</div>
+          <div class="text-secondary text-sm">Detected from the same model pass as person. An IoU filter removes false positives where the weapon box overlaps the person body. Always triggers a <strong style="color:var(--text-primary);">CRITICAL</strong> alert.</div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <div class="text-secondary text-sm"><strong style="color:var(--text-primary);">Dedup windows:</strong> Person 15s · Fire 10s · Weapon 10s — only one DB entry per window.</div>
+        <div class="text-secondary text-sm"><strong style="color:var(--text-primary);">Confidence threshold:</strong> Detections below the configured threshold are silently ignored.</div>
+        <div class="text-secondary text-sm"><strong style="color:var(--text-primary);">Model swap:</strong> Swap any model live from Settings → Detection Models without restarting.</div>
+      </div>
+    </div>
+
+    <div class="card" id="faces">
+      <div class="section-title" style="margin-bottom:14px;">👤 Face Registration</div>
+      <ul style="padding-left:18px;display:flex;flex-direction:column;gap:8px;">
+        <li class="text-secondary text-sm">Go to <strong style="color:var(--text-primary);">Users</strong> → upload 3–5 clear, well-lit, front-facing photos per person.</li>
+        <li class="text-secondary text-sm">Or use <strong style="color:var(--text-primary);">Capture from Feed</strong> to take a live snapshot directly from the camera.</li>
+        <li class="text-secondary text-sm">Add more photos with the <strong style="color:var(--text-primary);">+ Add Photos</strong> button — more photos improve accuracy.</li>
+        <li class="text-secondary text-sm">Photos are stored in <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">data/faces/&lt;name&gt;/</code> and loaded automatically on save.</li>
+        <li class="text-secondary text-sm">Recognition uses <strong style="color:var(--text-primary);">DeepFace VGG-Face</strong> with cosine distance. Tolerance is configurable in <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">config/settings.yaml</code>.</li>
+      </ul>
+    </div>
+
+    <div class="card" id="visitor">
+      <div class="section-title" style="margin-bottom:14px;">🚶 Visitor Mode</div>
+      <ul style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">OFF (Armed):</strong> Unknown persons trigger HIGH alerts with notifications and evidence capture.</li>
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">ON (Disarmed):</strong> Unknown persons are logged at LOW severity only — no alerts sent.</li>
+        <li class="text-secondary text-sm">Fire and weapon detections are <strong style="color:var(--text-primary);">always CRITICAL</strong> regardless of visitor mode.</li>
+        <li class="text-secondary text-sm">Toggle instantly from the dashboard header or Settings → System.</li>
+        <li class="text-secondary text-sm">Can be automated via the Arm/Disarm Schedule.</li>
+      </ul>
+      <div class="alert-banner info"><span>ℹ</span><span>Authorized users are always logged silently — visitor mode does not affect them.</span></div>
+    </div>
+
+    <div class="card" id="schedule">
+      <div class="section-title" style="margin-bottom:14px;">🕐 Arm / Disarm Schedule</div>
+      <ul style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+        <li class="text-secondary text-sm">Found at the top of the <strong style="color:var(--text-primary);">Settings</strong> page.</li>
+        <li class="text-secondary text-sm">Enable the toggle, then set separate <strong style="color:var(--text-primary);">Arm</strong> and <strong style="color:var(--text-primary);">Disarm</strong> times for weekdays and weekends.</li>
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Arm</strong> = visitor mode OFF (full alerting). <strong style="color:var(--text-primary);">Disarm</strong> = visitor mode ON (suppress alerts).</li>
+        <li class="text-secondary text-sm">The scheduler checks every 30 seconds and fires at the configured minute.</li>
+        <li class="text-secondary text-sm">Use <strong style="color:var(--text-primary);">Arm Now / Disarm Now</strong> buttons for immediate manual override — the scheduler skips its next trigger then resumes.</li>
+        <li class="text-secondary text-sm">The <strong style="color:var(--text-primary);">Next trigger</strong> bar shows how long until the next scheduled action.</li>
+      </ul>
+    </div>
+
+    <div class="card" id="roi">
+      <div class="section-title" style="margin-bottom:14px;">📌 Region of Interest (ROI)</div>
+      <ul style="padding-left:18px;display:flex;flex-direction:column;gap:8px;">
+        <li class="text-secondary text-sm">Go to <strong style="color:var(--text-primary);">Settings → Admin Tools → ROI Editor</strong>.</li>
+        <li class="text-secondary text-sm">Click and drag on the live snapshot to draw the monitored zone.</li>
+        <li class="text-secondary text-sm">Click <strong style="color:var(--text-primary);">Save ROI</strong> — takes effect immediately, no restart needed.</li>
+        <li class="text-secondary text-sm">Detections whose centre point falls outside the ROI are silently ignored.</li>
+        <li class="text-secondary text-sm">Focus the ROI on doorways or entry points to reduce false alerts from background movement.</li>
+      </ul>
+    </div>
+
+    <div class="card" id="recording">
+      <div class="section-title" style="margin-bottom:14px;">🎥 Recording</div>
+      <ul style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Off:</strong> No recording.</li>
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Continuous:</strong> Records 24/7 in hourly segments saved to <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">data/recordings/continuous/</code>.</li>
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Event:</strong> Records a clip only when a HIGH or CRITICAL detection fires — includes 10s pre-event buffer and 20s post-event tail.</li>
+        <li class="text-secondary text-sm">All recordings are AVI/XVID format at 640×360 20fps.</li>
+        <li class="text-secondary text-sm">Thumbnails are auto-generated from the middle frame of each clip.</li>
+        <li class="text-secondary text-sm">Retention is configurable (default 30 days) — old files are pruned automatically.</li>
+        <li class="text-secondary text-sm">Browse, preview, and delete recordings from the <strong style="color:var(--text-primary);">Recordings</strong> page.</li>
+      </ul>
+      <div class="alert-banner warning"><span>⚠</span><span>Continuous mode uses significant disk space. Monitor free space on the dashboard health bar.</span></div>
+    </div>
+
     <div class="card" id="email">
       <div class="section-title" style="margin-bottom:14px;">📧 Email Alerts (Gmail)</div>
       <ol style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
         <li class="text-secondary text-sm">Google Account → Security → 2-Step Verification (must be enabled).</li>
         <li class="text-secondary text-sm">Search <strong style="color:var(--text-primary);">App Passwords</strong> → create one for "Mail".</li>
         <li class="text-secondary text-sm">In Settings → Email fill in SMTP server, port 587, your Gmail, the 16-char app password, and recipient.</li>
-        <li class="text-secondary text-sm">Click <strong style="color:var(--text-primary);">Save</strong> then <strong style="color:var(--text-primary);">Send Test Email</strong>.</li>
+        <li class="text-secondary text-sm">Click <strong style="color:var(--text-primary);">Save All Settings</strong> then <strong style="color:var(--text-primary);">Send Test Email</strong>.</li>
       </ol>
-      <div class="alert-banner warning">
-        <span>⚠</span><span>Use an App Password — never your real Gmail password.</span>
-      </div>
+      <div class="alert-banner warning"><span>⚠</span><span>Use an App Password — never your real Gmail password.</span></div>
     </div>
 
     <div class="card" id="sms">
@@ -79,50 +166,38 @@
         <li class="text-secondary text-sm">Get a Twilio phone number (free trial gives you one).</li>
         <li class="text-secondary text-sm">Fill in Settings → SMS and click <strong style="color:var(--text-primary);">Send Test SMS</strong>.</li>
       </ol>
-      <div class="alert-banner warning">
-        <span>⚠</span><span>Free trial can only send to verified numbers. Upgrade to send to any number.</span>
-      </div>
+      <div class="alert-banner warning"><span>⚠</span><span>Free trial can only send to verified numbers. Upgrade to send to any number.</span></div>
     </div>
 
-    <div class="card" id="faces">
-      <div class="section-title" style="margin-bottom:14px;">👤 Face Registration</div>
+    <div class="card" id="logging">
+      <div class="section-title" style="margin-bottom:14px;">📋 Logging & Console Output</div>
       <ul style="padding-left:18px;display:flex;flex-direction:column;gap:8px;">
-        <li class="text-secondary text-sm">Go to <strong style="color:var(--text-primary);">Users</strong> → upload 3–5 clear, well-lit, front-facing photos.</li>
-        <li class="text-secondary text-sm">Or use <strong style="color:var(--text-primary);">Capture from Feed</strong> to take a live snapshot.</li>
-        <li class="text-secondary text-sm">Add more photos with the <strong style="color:var(--text-primary);">+ Add</strong> button — more photos = better accuracy.</li>
-        <li class="text-secondary text-sm">Photos are stored in <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">data/faces/&lt;name&gt;/</code></li>
-      </ul>
-    </div>
-
-    <div class="card" id="roi">
-      <div class="section-title" style="margin-bottom:14px;">📌 Region of Interest (ROI)</div>
-      <ul style="padding-left:18px;display:flex;flex-direction:column;gap:8px;">
-        <li class="text-secondary text-sm">Go to <strong style="color:var(--text-primary);">Settings → Admin Tools → ROI Editor</strong>.</li>
-        <li class="text-secondary text-sm">Click and drag on the live snapshot to draw the monitored area.</li>
-        <li class="text-secondary text-sm">Click <strong style="color:var(--text-primary);">Save ROI</strong> — takes effect immediately.</li>
-        <li class="text-secondary text-sm">Set ROI to cover doorways only to reduce false alerts.</li>
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Log Level</strong> (Settings → System): Controls what appears in the log file and console — DEBUG, INFO, WARNING, or ERROR. Applied instantly without restart.</li>
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Console Log</strong> (Settings → System): Toggles the colored real-time detection output in the terminal (green=person, red=fire, magenta=weapon, yellow=alert). Turn OFF for silent operation.</li>
+        <li class="text-secondary text-sm">Log file is written to <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">logs/omniguard.log</code> at all times regardless of console log setting.</li>
+        <li class="text-secondary text-sm">Activity log (logins, setting changes, evidence deletions) is viewable at <strong style="color:var(--text-primary);">Settings → Admin Tools → Activity Log</strong>.</li>
       </ul>
     </div>
 
     <div class="card" id="backup">
       <div class="section-title" style="margin-bottom:14px;">💾 Backup & Restore</div>
       <ul style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
-        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Auto-backup:</strong> Runs every 6 hours, keeps last 7 copies in <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">data/backups/</code></li>
-        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Manual backup:</strong> Settings → Admin Tools → Download Backup.</li>
-        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Restore:</strong> Settings → Admin Tools → Restore Database — upload a <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">.db</code> file.</li>
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Auto-backup:</strong> Runs every 6 hours, keeps last 7 copies in <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">data/backups/</code>.</li>
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Manual backup:</strong> Settings → Admin Tools → Download Backup — downloads a <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">.db</code> file instantly.</li>
+        <li class="text-secondary text-sm"><strong style="color:var(--text-primary);">Restore:</strong> Settings → Admin Tools → Restore Database — upload a <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">.db</code> file. Requires admin password confirmation.</li>
       </ul>
-      <div class="alert-banner danger">
-        <span>⚠</span><span>Restore replaces the entire database. Back up first.</span>
-      </div>
+      <div class="alert-banner danger"><span>⚠</span><span>Restore replaces the entire database. Download a backup first.</span></div>
     </div>
 
     <div class="card" id="multiuser">
       <div class="section-title" style="margin-bottom:14px;">👥 Multi-User Admin Accounts</div>
       <ul style="padding-left:18px;display:flex;flex-direction:column;gap:8px;">
         <li class="text-secondary text-sm">Go to <strong style="color:var(--text-primary);">Admins</strong> in the sidebar.</li>
-        <li class="text-secondary text-sm">Add accounts with username + password (min 8 chars).</li>
-        <li class="text-secondary text-sm">Delete accounts via password-protected modal — last account cannot be deleted.</li>
+        <li class="text-secondary text-sm">Add accounts with username + password — requires current admin password to confirm.</li>
+        <li class="text-secondary text-sm">Delete accounts via password-protected modal — the last admin account cannot be deleted.</li>
+        <li class="text-secondary text-sm">You cannot delete your own account while logged in.</li>
         <li class="text-secondary text-sm">Change your own password from the same page.</li>
+        <li class="text-secondary text-sm">Sessions expire after <strong style="color:var(--text-primary);">30 minutes</strong> of inactivity — any page interaction resets the timer.</li>
       </ul>
     </div>
 
@@ -137,12 +212,34 @@
           </ul>
         </details>
         <details>
-          <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;font-weight:500;">Port 8000 already in use</summary>
-          <div style="margin-top:8px;"><code class="font-mono text-sm" style="background:var(--bg-elevated);padding:4px 8px;border-radius:4px;display:block;">for /f "tokens=5" %a in ('netstat -aon ^| findstr :8000') do taskkill /PID %a /F</code></div>
+          <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;font-weight:500;">Person detected as weapon</summary>
+          <ul style="padding-left:18px;margin-top:8px;display:flex;flex-direction:column;gap:5px;">
+            <li class="text-secondary text-sm">The weapon model is trained on people-holding-weapons scenes. An IoU filter removes weapon boxes that overlap the person body by more than 60%. If false positives persist, lower the confidence threshold slightly.</li>
+          </ul>
         </details>
         <details>
-          <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;font-weight:500;">Session keeps expiring</summary>
-          <p class="text-secondary text-sm" style="margin-top:8px;">Sessions expire after 30 minutes of inactivity — by design. Any page interaction resets the timer.</p>
+          <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;font-weight:500;">Weapon detection is slow (5–10s delay)</summary>
+          <p class="text-secondary text-sm" style="margin-top:8px;">Weapon and fire detections are processed immediately on the post-processing thread. Person detections are offloaded to a separate face-recognition pool. If weapon alerts are delayed, check CPU load — reduce <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">detect_every</code> in <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">config/settings.yaml</code>.</p>
+        </details>
+        <details>
+          <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;font-weight:500;">Authorized person still triggers alerts</summary>
+          <ul style="padding-left:18px;margin-top:8px;display:flex;flex-direction:column;gap:5px;">
+            <li class="text-secondary text-sm">Add more photos (5+) from different angles and lighting conditions.</li>
+            <li class="text-secondary text-sm">Use <strong style="color:var(--text-primary);">Capture from Feed</strong> to add a photo taken in the actual surveillance environment.</li>
+            <li class="text-secondary text-sm">Lower the face recognition tolerance in <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">config/settings.yaml</code> (default 0.6 — lower = stricter).</li>
+          </ul>
+        </details>
+        <details>
+          <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;font-weight:500;">Arm schedule not triggering</summary>
+          <ul style="padding-left:18px;margin-top:8px;display:flex;flex-direction:column;gap:5px;">
+            <li class="text-secondary text-sm">Ensure the schedule toggle is <strong style="color:var(--text-primary);">ACTIVE</strong> and settings were saved.</li>
+            <li class="text-secondary text-sm">The scheduler checks every 30s — it may fire up to 30s after the configured minute.</li>
+            <li class="text-secondary text-sm">If you used Arm Now / Disarm Now, the manual override suppresses the next scheduled trigger only.</li>
+          </ul>
+        </details>
+        <details>
+          <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;font-weight:500;">Port 8000 already in use</summary>
+          <div style="margin-top:8px;"><code class="font-mono text-sm" style="background:var(--bg-elevated);padding:4px 8px;border-radius:4px;display:block;">for /f "tokens=5" %a in ('netstat -aon ^| findstr :8000') do taskkill /PID %a /F</code></div>
         </details>
         <details>
           <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;font-weight:500;">429 Too Many Requests on login</summary>
@@ -158,9 +255,11 @@
           <thead><tr><th>Task</th><th>Command</th></tr></thead>
           <tbody>
             <tr><td class="text-secondary">Start system</td><td><code class="font-mono text-sm">python main.py</code></td></tr>
-            <tr><td class="text-secondary">Run tests</td><td><code class="font-mono text-sm">python -m unittest discover -s tests -p "test_core.py"</code></td></tr>
-            <tr><td class="text-secondary">Kill port 8000</td><td><code class="font-mono text-sm">for /f "tokens=5" %a in ('netstat -aon ^| findstr :8000') do taskkill /PID %a /F</code></td></tr>
             <tr><td class="text-secondary">Activate venv</td><td><code class="font-mono text-sm">venv\Scripts\activate</code></td></tr>
+            <tr><td class="text-secondary">Kill all Python processes</td><td><code class="font-mono text-sm">taskkill /F /IM python.exe</code></td></tr>
+            <tr><td class="text-secondary">Kill port 8000</td><td><code class="font-mono text-sm">for /f "tokens=5" %a in ('netstat -aon ^| findstr :8000') do taskkill /PID %a /F</code></td></tr>
+            <tr><td class="text-secondary">Run tests</td><td><code class="font-mono text-sm">python -m unittest discover -s tests -p "test_core.py"</code></td></tr>
+            <tr><td class="text-secondary">View live log</td><td><code class="font-mono text-sm">Get-Content logs/omniguard.log -Wait</code></td></tr>
           </tbody>
         </table>
       </div>

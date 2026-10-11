@@ -9,7 +9,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-FOURCC = cv2.VideoWriter_fourcc(*"mp4v")
+FOURCC = cv2.VideoWriter_fourcc(*"XVID")
 STREAM_FPS = 20
 FRAME_W, FRAME_H = 640, 360
 
@@ -128,7 +128,9 @@ class Recorder:
     def _run(self):
         """Background thread: manages continuous segment rotation + pruning."""
         while not self._stop.is_set():
-            if self.mode == "continuous":
+            with self._lock:
+                mode = self.mode
+            if mode == "continuous":
                 with self._lock:
                     if self._writer is None:
                         self._open_new_segment()
@@ -178,16 +180,17 @@ class Recorder:
     def _make_path(self, subdir, detection_id=None):
         ts = time.strftime("%Y%m%d_%H%M%S")
         suffix = f"_det{detection_id}" if detection_id else ""
-        return self.recordings_dir / subdir / f"rec_{ts}{suffix}.mp4"
+        return self.recordings_dir / subdir / f"rec_{ts}{suffix}.avi"
 
     def _prune_old_recordings(self):
         """Delete recordings older than retention_days."""
         cutoff = time.time() - self.retention_days * 86400
         for subdir in ("continuous", "events"):
-            for f in (self.recordings_dir / subdir).glob("*.mp4"):
+            for f in (self.recordings_dir / subdir).glob("*.avi"):
                 try:
                     if f.stat().st_mtime < cutoff:
                         f.unlink()
+                        f.with_suffix(".jpg").unlink(missing_ok=True)  # orphaned thumbnail
                         logger.info("Pruned old recording: %s", f.name)
                 except OSError:
                     pass

@@ -8,10 +8,10 @@ camera:
 
 detection:
   model_path: "models/omniguard_yolov8.pt"
-  fire_model_path: "models/fire_detector.pt"
-  weapon_model_path: "models/weapon_detector.pt"
-  confidence_threshold: 0.5
-  detect_every: 3  # Run inference every N frames (higher = faster stream, less frequent detection)
+  fire_model_path: "models/fire_smoke.pt"
+  weapon_model_path: "models/weaponDetection.pt"
+  confidence_threshold: 0.35
+  detect_every: 1  # Run inference every N frames (higher = faster stream, less frequent detection)
   classes:
     - person
     - fire
@@ -35,7 +35,7 @@ decision_engine:
   dedup_windows:
     person: 15
     fire: 10
-    weapon: 10
+    weapon: 5
   visitor_mode:
     enabled: false
     cooldown_seconds: 120

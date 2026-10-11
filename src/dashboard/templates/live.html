@@ -35,21 +35,26 @@
     <div class="card">
       <div class="card-title" style="margin-bottom:14px;">Detection Legend</div>
       <div style="display:flex; flex-direction:column; gap:10px;">
-        <div class="flex items-center gap-2">
-          <div style="width:12px;height:12px;background:#00e676;border-radius:2px;flex-shrink:0;"></div>
-          <span class="text-sm text-secondary">Person — Authorized</span>
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <div style="width:12px;height:12px;background:#00e676;border-radius:2px;flex-shrink:0;"></div>
+            <span class="text-sm text-secondary">Person</span>
+          </div>
+          <span id="countPerson" class="badge" style="min-width:24px;text-align:center;">0</span>
         </div>
-        <div class="flex items-center gap-2">
-          <div style="width:12px;height:12px;background:#ff6b35;border-radius:2px;flex-shrink:0;"></div>
-          <span class="text-sm text-secondary">Person — Unknown</span>
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <div style="width:12px;height:12px;background:#ff3d57;border-radius:2px;flex-shrink:0;"></div>
+            <span class="text-sm text-secondary">Fire / Smoke</span>
+          </div>
+          <span id="countFire" class="badge" style="min-width:24px;text-align:center;">0</span>
         </div>
-        <div class="flex items-center gap-2">
-          <div style="width:12px;height:12px;background:#ff3d57;border-radius:2px;flex-shrink:0;"></div>
-          <span class="text-sm text-secondary">Fire Detected</span>
-        </div>
-        <div class="flex items-center gap-2">
-          <div style="width:12px;height:12px;background:#7c4dff;border-radius:2px;flex-shrink:0;"></div>
-          <span class="text-sm text-secondary">Weapon Detected</span>
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <div style="width:12px;height:12px;background:#7c4dff;border-radius:2px;flex-shrink:0;"></div>
+            <span class="text-sm text-secondary">Weapon</span>
+          </div>
+          <span id="countWeapon" class="badge" style="min-width:24px;text-align:center;">0</span>
         </div>
       </div>
     </div>
@@ -102,5 +107,19 @@ async function pollRecording() {
 }
 pollRecording();
 setInterval(pollRecording, 5000);
+
+async function pollDetections() {
+  try {
+    const d = await (await fetch('/api/current-detections')).json();
+    document.getElementById('countPerson').textContent = d.person;
+    document.getElementById('countFire').textContent = d.fire;
+    document.getElementById('countWeapon').textContent = d.weapon;
+    document.getElementById('countPerson').style.background = d.person > 0 ? 'rgba(0,230,118,0.15)' : '';
+    document.getElementById('countFire').style.background = d.fire > 0 ? 'rgba(255,61,87,0.15)' : '';
+    document.getElementById('countWeapon').style.background = d.weapon > 0 ? 'rgba(124,77,255,0.15)' : '';
+  } catch(e) {}
+}
+pollDetections();
+setInterval(pollDetections, 1000);
 </script>
 {% endblock %}

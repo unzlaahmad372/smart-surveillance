@@ -92,6 +92,7 @@ class NotificationManager:
         sent_via = []
         if EmailNotifier().send(subject, body, evidence_path):
             sent_via.append("email")
-        if SMSNotifier().send(f"{subject} - {body}"):
+        sms_msg = f"{subject} | {body[:100]}" if len(body) > 100 else f"{subject} | {body}"
+        if SMSNotifier().send(sms_msg):
             sent_via.append("sms")
         return sent_via

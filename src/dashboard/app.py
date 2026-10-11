@@ -2,6 +2,7 @@
 
 import os
 import time
+import logging
 from typing import List
 from pathlib import Path
 from fastapi import FastAPI, Request, Form, HTTPException, UploadFile, File
@@ -70,18 +71,33 @@ camera_instance = None
 detector_instance = None
 decision_engine_instance = None
 face_recognizer_instance = None
-
-
 recorder_instance = None
+current_frame_detections = []  # updated each frame by surveillance loop
+arm_scheduler_instance = None
 
 
-def set_instances(camera, detector, engine, face_recognizer=None, recorder=None):
-    global camera_instance, detector_instance, decision_engine_instance, face_recognizer_instance, recorder_instance
+def console_log_enabled() -> bool:
+    return get_setting("console_log", "on") == "on"
+
+
+def apply_log_level(level_str: str):
+    level = getattr(logging, level_str.upper(), logging.INFO)
+    logging.getLogger().handlers[1].setLevel(level)  # StreamHandler is index 1
+
+
+def set_instances(camera, detector, engine, face_recognizer=None, recorder=None, arm_scheduler=None):
+    global camera_instance, detector_instance, decision_engine_instance, face_recognizer_instance, recorder_instance, arm_scheduler_instance
     camera_instance = camera
     detector_instance = detector
     decision_engine_instance = engine
     face_recognizer_instance = face_recognizer
     recorder_instance = recorder
+    arm_scheduler_instance = arm_scheduler
+
+
+def update_current_detections(detections: list):
+    global current_frame_detections
+    current_frame_detections = detections
 
 
 # --- Auth Helpers ---
@@ -368,6 +384,13 @@ async def settings_page(request: Request):
             if custom else
             f"yolov8n.pt (COCO) | fire: {detector_instance.fire_model_path} | weapon: {detector_instance.weapon_model_path}"
         )
+    # Scan models/ for available .pt files
+    models_dir = Path(__file__).resolve().parent.parent.parent / "models"
+    available_models = sorted([f.name for f in models_dir.glob("*.pt")])
+    fire_model_classes = list(detector_instance.fire_model.names.values()) if detector_instance and detector_instance.fire_model else []
+    weapon_model_classes = list(detector_instance.weapon_model.names.values()) if detector_instance and detector_instance.weapon_model else []
+    person_model_classes = list(detector_instance.weapon_model.names.values()) if detector_instance and detector_instance._weapon_model_has_person() else list(detector_instance.model.names.values()) if detector_instance and detector_instance.model else []
+    current_person_model = Path(detector_instance.weapon_model_path).name if detector_instance and detector_instance._weapon_model_has_person() else Path(detector_instance.model_path).name if detector_instance else ""
     return templates.TemplateResponse("settings.html", {
         "request": request,
         "visitor_mode": visitor_mode,
@@ -375,6 +398,13 @@ async def settings_page(request: Request):
         "roi_enabled": roi_enabled,
         "roi_coords": roi_coords,
         "model_info": model_info,
+        "available_models": available_models,
+        "current_fire_model": Path(detector_instance.fire_model_path).name if detector_instance else "",
+        "current_weapon_model": Path(detector_instance.weapon_model_path).name if detector_instance else "",
+        "current_person_model": current_person_model,
+        "fire_model_classes": fire_model_classes,
+        "weapon_model_classes": weapon_model_classes,
+        "person_model_classes": person_model_classes,
         # Email
         "smtp_username": get_setting("smtp_username", ""),
         "smtp_password": get_setting("smtp_password", ""),
@@ -387,6 +417,13 @@ async def settings_page(request: Request):
         "twilio_from": get_setting("twilio_from", ""),
         "twilio_to": get_setting("twilio_to", ""),
         "camera_source": get_setting("camera_source", str(camera_instance.source if camera_instance else 0)),
+        "console_log": get_setting("console_log", "on"),
+        "log_level": get_setting("log_level", "INFO"),
+        "schedule_enabled":              get_setting("schedule_enabled", "off"),
+        "schedule_arm_time":             get_setting("schedule_arm_time", "22:00"),
+        "schedule_disarm_time":          get_setting("schedule_disarm_time", "07:00"),
+        "schedule_arm_time_weekend":     get_setting("schedule_arm_time_weekend", "23:00"),
+        "schedule_disarm_time_weekend":  get_setting("schedule_disarm_time_weekend", "08:00"),
     })
 
 
@@ -394,6 +431,8 @@ async def settings_page(request: Request):
 async def update_settings(request: Request,
                           visitor_mode: str = Form("off"),
                           confidence: str = Form("0.5"),
+                          console_log: str = Form("off"),
+                          log_level: str = Form("INFO"),
                           smtp_username: str = Form(""),
                           smtp_password: str = Form(""),
                           email_recipient: str = Form(""),
@@ -406,6 +445,9 @@ async def update_settings(request: Request,
     require_login(request)
     set_setting("visitor_mode", visitor_mode)
     set_setting("confidence_threshold", confidence)
+    set_setting("console_log", console_log)
+    set_setting("log_level", log_level)
+    apply_log_level(log_level)
     set_setting("smtp_username", smtp_username)
     set_setting("smtp_password", smtp_password)
     set_setting("email_recipient", email_recipient)
@@ -571,6 +613,17 @@ async def export_detections(request: Request):
 
 # --- System Health API ---
 
+@app.get("/api/current-detections")
+async def current_detections_api(request: Request):
+    require_login(request)
+    counts = {"person": 0, "fire": 0, "weapon": 0}
+    for det in current_frame_detections:
+        cls = det.get("class")
+        if cls in counts:
+            counts[cls] += 1
+    return JSONResponse(counts)
+
+
 @app.get("/api/health")
 async def system_health(request: Request):
     require_login(request)
@@ -616,6 +669,8 @@ async def toggle_mode(request: Request, mode: str = Form(...)):
     set_setting("visitor_mode", mode)
     if decision_engine_instance:
         decision_engine_instance.set_visitor_mode(mode == "on")
+    if arm_scheduler_instance:
+        arm_scheduler_instance.set_manual_override()
     return JSONResponse({"visitor_mode": mode})
 
 
@@ -839,7 +894,7 @@ async def play_recording(request: Request, recording_id: int):
                     yield data
 
         return StreamingResponse(
-            _stream(), status_code=206, media_type="video/mp4",
+            _stream(), status_code=206, media_type="video/x-msvideo",
             headers={
                 "Content-Range": f"bytes {start}-{end}/{file_size}",
                 "Accept-Ranges": "bytes",
@@ -853,7 +908,7 @@ async def play_recording(request: Request, recording_id: int):
                 yield chunk
 
     return StreamingResponse(
-        _full_stream(), media_type="video/mp4",
+        _full_stream(), media_type="video/x-msvideo",
         headers={"Accept-Ranges": "bytes", "Content-Length": str(file_size)},
     )
 
@@ -891,7 +946,57 @@ async def set_recording_retention(request: Request, days: int = Form(...)):
     return JSONResponse({"retention_days": days})
 
 
-# --- Setup default admin ---
+# --- Arm Schedule ---
+
+@app.post("/api/arm-schedule")
+async def update_arm_schedule(request: Request,
+                               schedule_enabled: str = Form("off"),
+                               schedule_arm_time: str = Form("22:00"),
+                               schedule_disarm_time: str = Form("07:00"),
+                               schedule_arm_time_weekend: str = Form("23:00"),
+                               schedule_disarm_time_weekend: str = Form("08:00")):
+    require_login(request)
+    set_setting("schedule_enabled",             schedule_enabled)
+    set_setting("schedule_arm_time",            schedule_arm_time)
+    set_setting("schedule_disarm_time",         schedule_disarm_time)
+    set_setting("schedule_arm_time_weekend",    schedule_arm_time_weekend)
+    set_setting("schedule_disarm_time_weekend", schedule_disarm_time_weekend)
+    return RedirectResponse(url="/settings", status_code=302)
+
+
+# --- Model Swap ---
+
+@app.post("/api/model-swap")
+async def model_swap(request: Request, model_type: str = Form(...), model_name: str = Form(...)):
+    user = require_login(request)
+    if model_type not in ("fire", "weapon", "person"):
+        raise HTTPException(status_code=400, detail="model_type must be 'fire', 'weapon' or 'person'")
+    models_dir = Path(__file__).resolve().parent.parent.parent / "models"
+    model_path = models_dir / model_name
+    if not model_path.exists():
+        raise HTTPException(status_code=404, detail=f"{model_name} not found in models/")
+    if not detector_instance:
+        raise HTTPException(status_code=503, detail="Detector not available")
+    try:
+        if model_type == "fire":
+            detector_instance.reload_fire_model(str(model_path))
+            set_setting("fire_model", model_name)
+            classes = list(detector_instance.fire_model.names.values())
+        elif model_type == "weapon":
+            detector_instance.reload_weapon_model(str(model_path))
+            set_setting("weapon_model", model_name)
+            classes = list(detector_instance.weapon_model.names.values())
+        else:
+            detector_instance.reload_person_model(str(model_path))
+            set_setting("person_model", model_name)
+            classes = list(detector_instance.model.names.values())
+        log_activity(user, f"model_swap_{model_type}", model_name, request.client.host)
+        return JSONResponse({"success": True, "model": model_name, "classes": classes})
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+
 
 def setup_default_admin():
     username = os.getenv("ADMIN_USERNAME", "admin")

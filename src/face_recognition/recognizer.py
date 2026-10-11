@@ -25,10 +25,11 @@ class FaceRecognizer:
         self.faces_dir = Path(faces_dir)
         self.tolerance = tolerance
         self.known_faces = {}
+        self._faces_lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="deepface")
 
     def load_known_faces(self):
-        self.known_faces = {}
+        new_faces = {}
         self.faces_dir.mkdir(parents=True, exist_ok=True)
         for person_dir in self.faces_dir.iterdir():
             if not person_dir.is_dir():
@@ -36,15 +37,19 @@ class FaceRecognizer:
             name = person_dir.name
             images = [str(p) for p in person_dir.glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png")]
             if images:
-                self.known_faces[name] = images
-        logger.info("Loaded %d authorized user(s): %s", len(self.known_faces), list(self.known_faces.keys()))
+                new_faces[name] = images
+        with self._faces_lock:
+            self.known_faces = new_faces
+        logger.info("Loaded %d authorized user(s): %s", len(new_faces), list(new_faces.keys()))
 
     def shutdown(self):
         self._executor.shutdown(wait=False, cancel_futures=True)
 
     def identify(self, frame, bbox=None):
-        if not self.known_faces:
-            return {"name": "Unknown", "authorized": False, "confidence": 0.0}
+        with self._faces_lock:
+            if not self.known_faces:
+                return {"name": "Unknown", "authorized": False, "confidence": 0.0}
+            known_faces_snapshot = dict(self.known_faces)
 
         if bbox:
             x1, y1, x2, y2 = [int(v) for v in bbox]
@@ -77,7 +82,7 @@ class FaceRecognizer:
         # Submit all comparisons in parallel
         futures = {
             self._executor.submit(_verify, name, ref_img): (name, ref_img)
-            for name, refs in self.known_faces.items()
+            for name, refs in known_faces_snapshot.items()
             for ref_img in refs
         }
 

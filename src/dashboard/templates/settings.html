@@ -3,6 +3,91 @@
 {% block title_display %}Settings{% endblock %}
 {% block content %}
 
+<!-- ── Arm / Disarm Schedule ─────────────────────────────────────────────── -->
+<div class="card" style="margin-bottom:20px;border:1px solid rgba(99,179,237,0.2);">
+  <div class="section-header" style="margin-bottom:16px;">
+    <div class="section-title" style="display:flex;align-items:center;gap:10px;">
+      <span>🛡 Arm / Disarm Schedule</span>
+      <span id="schedStatusBadge" class="badge {% if schedule_enabled=='on' %}badge-online{% else %}badge-offline{% endif %}" style="font-size:0.7rem;">
+        {% if schedule_enabled=='on' %}ACTIVE{% else %}DISABLED{% endif %}
+      </span>
+    </div>
+  </div>
+
+  <form method="post" action="/api/arm-schedule" id="scheduleForm">
+
+    <!-- Enable toggle -->
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:var(--bg-secondary);border-radius:8px;margin-bottom:16px;">
+      <div>
+        <div style="font-size:0.9rem;font-weight:600;">Automatic Scheduling</div>
+        <div class="text-xs text-muted mt-1">Arms and disarms the system on a daily schedule</div>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+        <div class="toggle-switch" id="schedToggleWrap">
+          <input type="checkbox" name="schedule_enabled" value="on" id="schedToggle"
+                 {% if schedule_enabled=='on' %}checked{% endif %}
+                 onchange="updateScheduleUI()">
+          <span class="toggle-slider"></span>
+        </div>
+      </label>
+    </div>
+
+    <!-- Schedule grid -->
+    <div id="scheduleGrid" style="display:{% if schedule_enabled=='on' %}grid{% else %}none{% endif %};grid-template-columns:1fr 1fr;gap:16px;">
+
+      <!-- Weekday -->
+      <div style="background:var(--bg-secondary);border-radius:8px;padding:14px;">
+        <div style="font-size:0.8rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:12px;">Weekdays (Mon–Fri)</div>
+        <div class="form-group" style="margin-bottom:10px;">
+          <label class="form-label" style="display:flex;align-items:center;gap:6px;">
+            <span style="color:#ff3d57;">🔴</span> Arm at
+          </label>
+          <input type="time" name="schedule_arm_time" class="form-control" value="{{ schedule_arm_time }}">
+          <div class="text-xs text-muted mt-1">Visitor mode OFF — full alerting</div>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label" style="display:flex;align-items:center;gap:6px;">
+            <span style="color:#00e676;">🟢</span> Disarm at
+          </label>
+          <input type="time" name="schedule_disarm_time" class="form-control" value="{{ schedule_disarm_time }}">
+          <div class="text-xs text-muted mt-1">Visitor mode ON — alerts suppressed</div>
+        </div>
+      </div>
+
+      <!-- Weekend -->
+      <div style="background:var(--bg-secondary);border-radius:8px;padding:14px;">
+        <div style="font-size:0.8rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:12px;">Weekends (Sat–Sun)</div>
+        <div class="form-group" style="margin-bottom:10px;">
+          <label class="form-label" style="display:flex;align-items:center;gap:6px;">
+            <span style="color:#ff3d57;">🔴</span> Arm at
+          </label>
+          <input type="time" name="schedule_arm_time_weekend" class="form-control" value="{{ schedule_arm_time_weekend }}">
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label" style="display:flex;align-items:center;gap:6px;">
+            <span style="color:#00e676;">🟢</span> Disarm at
+          </label>
+          <input type="time" name="schedule_disarm_time_weekend" class="form-control" value="{{ schedule_disarm_time_weekend }}">
+        </div>
+      </div>
+    </div>
+
+    <!-- Next trigger info -->
+    <div id="nextTriggerInfo" style="margin-top:14px;padding:10px 14px;background:rgba(99,179,237,0.07);border-radius:6px;border-left:3px solid rgba(99,179,237,0.4);display:{% if schedule_enabled=='on' %}flex{% else %}none{% endif %};align-items:center;gap:8px;">
+      <span style="font-size:0.8rem;color:var(--text-muted);">Next trigger:</span>
+      <span id="nextTriggerText" style="font-size:0.8rem;font-weight:600;">—</span>
+      <span style="margin-left:auto;font-size:0.75rem;color:var(--text-muted);" id="manualOverrideNote" style="display:none;"></span>
+    </div>
+
+    <div style="margin-top:14px;display:flex;gap:10px;align-items:center;">
+      <button type="submit" class="btn btn-primary">Save Schedule</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="armNow()">🔴 Arm Now</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="disarmNow()">🟢 Disarm Now</button>
+      <span id="manualResult" class="text-xs" style="margin-left:4px;"></span>
+    </div>
+  </form>
+</div>
+
 <form method="post" action="/settings/update">
 <div class="grid-2" style="align-items:start;">
 
@@ -22,6 +107,23 @@
         <label class="form-label">Detection Confidence Threshold</label>
         <input type="number" name="confidence" class="form-control" value="{{ confidence }}" min="0.1" max="1.0" step="0.05">
         <div class="text-xs text-muted mt-1">Detections below this score are ignored (0.1–1.0)</div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Console Log</label>
+        <select name="console_log" class="form-control">
+          <option value="on"  {% if console_log=="on"  %}selected{% endif %}>ON — Show colored detection output</option>
+          <option value="off" {% if console_log=="off" %}selected{% endif %}>OFF — Silent</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Log Level</label>
+        <select name="log_level" class="form-control">
+          <option value="DEBUG"   {% if log_level=="DEBUG"   %}selected{% endif %}>DEBUG — Everything</option>
+          <option value="INFO"    {% if log_level=="INFO"    %}selected{% endif %}>INFO — Normal</option>
+          <option value="WARNING" {% if log_level=="WARNING" %}selected{% endif %}>WARNING — Alerts &amp; errors only</option>
+          <option value="ERROR"   {% if log_level=="ERROR"   %}selected{% endif %}>ERROR — Errors only</option>
+        </select>
+        <div class="text-xs text-muted mt-1">Controls console output from face recognition, detections, etc.</div>
       </div>
     </div>
 
@@ -88,12 +190,47 @@
     </div>
 
     <div class="card">
-      <div class="section-header"><div class="section-title">System Info</div></div>
-      <div style="display:flex;flex-direction:column;gap:10px;">
-        <div class="flex justify-between">
-          <span class="text-xs text-muted">Detection Model</span>
-          <span class="text-xs font-mono text-secondary" style="max-width:200px;text-align:right;word-break:break-all;">{{ model_info }}</span>
+      <div class="section-header"><div class="section-title">Detection Models</div></div>
+      <div class="form-group">
+        <label class="form-label">Person Model</label>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="personModelSelect" class="form-control" style="flex:1;">
+            {% for m in available_models %}
+            <option value="{{ m }}" {% if m == current_person_model %}selected{% endif %}>{{ m }}</option>
+            {% endfor %}
+          </select>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="swapModel('person')">Apply</button>
         </div>
+        <div class="text-xs text-muted mt-1">Classes: <span id="personClasses">{{ person_model_classes | join(', ') }}</span></div>
+        <div id="personModelResult" class="text-xs mt-1"></div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Fire / Smoke Model</label>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="fireModelSelect" class="form-control" style="flex:1;">
+            {% for m in available_models %}
+            <option value="{{ m }}" {% if m == current_fire_model %}selected{% endif %}>{{ m }}</option>
+            {% endfor %}
+          </select>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="swapModel('fire')">Apply</button>
+        </div>
+        <div class="text-xs text-muted mt-1">Classes: <span id="fireClasses">{{ fire_model_classes | join(', ') }}</span></div>
+        <div id="fireModelResult" class="text-xs mt-1"></div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Weapon Model</label>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="weaponModelSelect" class="form-control" style="flex:1;">
+            {% for m in available_models %}
+            <option value="{{ m }}" {% if m == current_weapon_model %}selected{% endif %}>{{ m }}</option>
+            {% endfor %}
+          </select>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="swapModel('weapon')">Apply</button>
+        </div>
+        <div class="text-xs text-muted mt-1">Classes: <span id="weaponClasses">{{ weapon_model_classes | join(', ') }}</span></div>
+        <div id="weaponModelResult" class="text-xs mt-1"></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
         <div class="flex justify-between">
           <span class="text-xs text-muted">Visitor Mode</span>
           <span class="text-xs {% if visitor_mode=='on' %}text-amber{% else %}text-green{% endif %}">{{ visitor_mode | upper }}</span>
@@ -105,7 +242,7 @@
         {% if roi_enabled and roi_coords %}
         <div class="flex justify-between">
           <span class="text-xs text-muted">ROI</span>
-          <span class="text-xs text-green">Active ({{ roi_coords[0] }},{{ roi_coords[1] }}) → ({{ roi_coords[2] }},{{ roi_coords[3] }})</span>
+          <span class="text-xs text-green">Active ({{ roi_coords[0] }},{{ roi_coords[1] }}) &rarr; ({{ roi_coords[2] }},{{ roi_coords[3] }})</span>
         </div>
         {% else %}
         <div class="flex justify-between">
@@ -165,6 +302,69 @@
   </details>
 </div>
 
+<style>
+.toggle-switch { position:relative; display:inline-block; width:44px; height:24px; }
+.toggle-switch input { opacity:0; width:0; height:0; }
+.toggle-slider { position:absolute; cursor:pointer; inset:0; background:var(--border-subtle); border-radius:24px; transition:.3s; }
+.toggle-slider:before { content:""; position:absolute; height:18px; width:18px; left:3px; bottom:3px; background:#fff; border-radius:50%; transition:.3s; }
+input:checked + .toggle-slider { background:var(--accent-green); }
+input:checked + .toggle-slider:before { transform:translateX(20px); }
+</style>
+
+<script>
+function updateScheduleUI() {
+  const on = document.getElementById('schedToggle').checked;
+  document.getElementById('scheduleGrid').style.display = on ? 'grid' : 'none';
+  document.getElementById('nextTriggerInfo').style.display = on ? 'flex' : 'none';
+  document.getElementById('schedStatusBadge').textContent = on ? 'ACTIVE' : 'DISABLED';
+  document.getElementById('schedStatusBadge').className = 'badge ' + (on ? 'badge-online' : 'badge-offline');
+  if (on) computeNextTrigger();
+}
+
+function computeNextTrigger() {
+  const now = new Date();
+  const isWeekend = now.getDay() === 0 || now.getDay() === 6;
+  const armSel   = isWeekend ? 'schedule_arm_time_weekend'   : 'schedule_arm_time';
+  const disarmSel = isWeekend ? 'schedule_disarm_time_weekend' : 'schedule_disarm_time';
+  const armT   = document.querySelector(`[name=${armSel}]`).value;
+  const disarmT = document.querySelector(`[name=${disarmSel}]`).value;
+  const toMin = t => { const [h,m] = t.split(':').map(Number); return h*60+m; };
+  const nowMin = now.getHours()*60 + now.getMinutes();
+  const armMin = toMin(armT), disarmMin = toMin(disarmT);
+  let next, action;
+  const candidates = [
+    { min: armMin,   label: `Arm at ${armT}`,   action: 'arm' },
+    { min: disarmMin, label: `Disarm at ${disarmT}`, action: 'disarm' },
+  ];
+  candidates.sort((a,b) => {
+    const da = (a.min - nowMin + 1440) % 1440;
+    const db = (b.min - nowMin + 1440) % 1440;
+    return da - db;
+  });
+  const diff = (candidates[0].min - nowMin + 1440) % 1440;
+  const h = Math.floor(diff/60), m = diff%60;
+  document.getElementById('nextTriggerText').textContent =
+    `${candidates[0].label} (in ${h}h ${m}m)`;
+}
+
+async function armNow() {
+  const fd = new FormData(); fd.append('mode','off');
+  await fetch('/api/mode', {method:'POST', body:fd});
+  document.getElementById('manualResult').textContent = '🔴 Armed (manual override)';
+  document.getElementById('manualResult').style.color = 'var(--accent-red)';
+  setTimeout(() => document.getElementById('manualResult').textContent = '', 4000);
+}
+async function disarmNow() {
+  const fd = new FormData(); fd.append('mode','on');
+  await fetch('/api/mode', {method:'POST', body:fd});
+  document.getElementById('manualResult').textContent = '🟢 Disarmed (manual override)';
+  document.getElementById('manualResult').style.color = 'var(--accent-green)';
+  setTimeout(() => document.getElementById('manualResult').textContent = '', 4000);
+}
+
+if (document.getElementById('schedToggle').checked) computeNextTrigger();
+</script>
+
 <script>
 async function testNotif(url, resultId) {
   const el = document.getElementById(resultId);
@@ -178,6 +378,32 @@ async function testNotif(url, resultId) {
   } catch(e) {
     el.textContent = 'Error';
     el.style.color = 'var(--accent-red)';
+  }
+}
+
+async function swapModel(type) {
+  const select = document.getElementById(type + 'ModelSelect');
+  const result = document.getElementById(type + 'ModelResult');
+  const classes = document.getElementById(type + 'Classes');
+  result.textContent = 'Loading…';
+  result.style.color = 'var(--text-muted)';
+  const fd = new FormData();
+  fd.append('model_type', type);
+  fd.append('model_name', select.value);
+  try {
+    const res = await fetch('/api/model-swap', {method:'POST', body: fd});
+    const data = await res.json();
+    if (res.ok) {
+      result.textContent = '✓ Loaded — ' + data.model;
+      result.style.color = 'var(--accent-green)';
+      classes.textContent = data.classes.join(', ');
+    } else {
+      result.textContent = '✗ ' + (data.detail || 'Failed');
+      result.style.color = 'var(--accent-red)';
+    }
+  } catch(e) {
+    result.textContent = '✗ Error';
+    result.style.color = 'var(--accent-red)';
   }
 }
 </script>
