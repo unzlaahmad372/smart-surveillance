@@ -61,6 +61,20 @@ class Detector:
         self.weapon_model = YOLO(self.weapon_model_path)
         logger.info("Weapon model loaded from %s — classes: %s", self.weapon_model_path, self.weapon_model.names)
 
+        self._validate_models()
+
+    def _validate_models(self):
+        """Warn if loaded models don't contain the expected class names."""
+        fire_classes = {v.lower() for v in self.fire_model.names.values()}
+        if not fire_classes & {"fire", "smoke"}:
+            logger.warning("Fire model '%s' has no 'fire' or 'smoke' class — classes found: %s. "
+                           "Fire detections will be silently empty.", self.fire_model_path, fire_classes)
+        weapon_classes = {v.lower() for v in self.weapon_model.names.values()}
+        if not weapon_classes & WEAPON_CLASSES:
+            logger.warning("Weapon model '%s' has no weapon class %s — classes found: %s. "
+                           "Weapon detections will be silently empty.",
+                           self.weapon_model_path, sorted(WEAPON_CLASSES), weapon_classes)
+
     def _weapon_model_has_person(self):
         # CHANGED: person detection ALWAYS uses the dedicated person model
         # (yolov8n.pt), because the small weapon model is weak at persons.
@@ -93,7 +107,7 @@ class Detector:
             if cls_name == "person":
                 persons.append({"class": "person", "confidence": round(conf, 3), "bbox": bbox})
             else:
-                weapons.append({"class": "weapon", "confidence": round(conf, 3), "bbox": bbox})
+                weapons.append({"class": "weapon", "label": cls_name, "confidence": round(conf, 3), "bbox": bbox})
 
         # Filter out weapon boxes that are essentially the same as a person box
         person_bboxes = [p["bbox"] for p in persons]
@@ -176,6 +190,7 @@ class Detector:
         self.fire_model = YOLO(path)
         self.fire_model_path = path
         logger.info("Fire model reloaded: %s — classes: %s", path, self.fire_model.names)
+        self._validate_models()
 
     def _detect_fire(self, frame):
         """Fire/smoke detection — accepts any class from the fire model."""
@@ -199,6 +214,7 @@ class Detector:
         self.weapon_model = YOLO(path)
         self.weapon_model_path = path
         logger.info("Weapon model reloaded: %s — classes: %s", path, self.weapon_model.names)
+        self._validate_models()
 
     def detect(self, frame):
         if self.model is None:

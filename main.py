@@ -21,6 +21,8 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import signal
+import sys
 import yaml
 import uvicorn
 from dotenv import load_dotenv
@@ -30,6 +32,10 @@ load_dotenv()
 Path("logs").mkdir(exist_ok=True)
 Path("evidence").mkdir(exist_ok=True)
 Path("data/faces").mkdir(parents=True, exist_ok=True)
+
+# Clean up orphaned temp face files from previous runs
+for _f in Path("data").glob("temp_face*.jpg"):
+    _f.unlink(missing_ok=True)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -508,39 +514,96 @@ def main():
     ) for cam in cameras])
     recorder.start()
 
+    stop_event = threading.Event()
+    # Mutable container so both _shutdown_all and _watchdog always reference
+    # the current live thread, even after a watchdog restart.
+    _thread_ref = [None]
+    _stopped = threading.Event()
+    _uvicorn_server: list = []  # mutable container so the handlers can reference it
+
+    def _shutdown_all():
+        """Stop all subsystems in order (safe to call more than once)."""
+        if _stopped.is_set():
+            return
+        _stopped.set()
+        logger.info("Shutting down OmniGuard...")
+        stop_event.set()
+        arm_scheduler.stop()
+        recorder.stop()
+        face_recognizer.shutdown()
+        for cam in cameras:
+            cam.stop()
+        if _thread_ref[0]:
+            _thread_ref[0].join(timeout=5)
+        for _f in Path("data").glob("temp_face*.jpg"):
+            _f.unlink(missing_ok=True)
+        PID_FILE.unlink(missing_ok=True)
+        STOP_FILE.unlink(missing_ok=True)
+        logger.info("OmniGuard stopped cleanly.")
+
+    def _shutdown_and_exit():
+        """Shutdown button on the dashboard: stop everything, then the web server too."""
+        _shutdown_all()
+        if _uvicorn_server:
+            _uvicorn_server[0].should_exit = True
+
     # Pass instances to dashboard
     arm_scheduler = ArmScheduler(engine, set_setting, get_setting)
     arm_scheduler.start()
-    set_instances(camera, detector, engine, face_recognizer, recorder, arm_scheduler, cameras=cameras)
+    set_instances(camera, detector, engine, face_recognizer, recorder, arm_scheduler,
+                  cameras=cameras, shutdown_callback=_shutdown_and_exit)
 
-    stop_event = threading.Event()
+    def _start_surveillance_thread():
+        t = threading.Thread(
+            target=surveillance_loop,
+            args=(cameras, detector, face_recognizer, engine, notifier),
+            kwargs={
+                "recorder": recorder,
+                "stop_event": stop_event,
+                "dedup_windows": engine_cfg.get("dedup_windows"),
+                "detect_every": det_cfg.get("detect_every", 3),
+            },
+            daemon=True,
+        )
+        t.start()
+        _thread_ref[0] = t
+        return t
 
-    # Start surveillance loop in background thread
-    surveillance_thread = threading.Thread(
-        target=surveillance_loop,
-        args=(cameras, detector, face_recognizer, engine, notifier),
-        kwargs={
-            "recorder": recorder,
-            "stop_event": stop_event,
-            "dedup_windows": engine_cfg.get("dedup_windows"),
-            "detect_every": det_cfg.get("detect_every", 3),
-        },
-        daemon=True,
-    )
-    surveillance_thread.start()
+    _start_surveillance_thread()
     logger.info("Surveillance loop running in background.")
 
-    # Register shutdown handler to stop threads before interpreter finalizes
+    # Watchdog: restart surveillance loop if it crashes silently
+    def _watchdog():
+        while not stop_event.is_set():
+            time.sleep(2)
+            if STOP_FILE.exists():
+                logger.info("Stop flag detected — initiating graceful shutdown.")
+                STOP_FILE.unlink(missing_ok=True)
+                _shutdown_all()
+                if _uvicorn_server:
+                    _uvicorn_server[0].should_exit = True
+                return
+            if not stop_event.is_set() and not _thread_ref[0].is_alive():
+                logger.error("Surveillance loop died unexpectedly — restarting.")
+                _start_surveillance_thread()
+                logger.info("Surveillance loop restarted.")
+
+    threading.Thread(target=_watchdog, daemon=True, name="watchdog").start()
+
+    # FastAPI lifecycle shutdown (Ctrl+C through uvicorn)
     @app.on_event("shutdown")
     async def _on_shutdown():
-        logger.info("Shutting down surveillance threads...")
-        stop_event.set()
-        recorder.stop()
-        for cam in cameras:
-            cam.stop()
-        face_recognizer.shutdown()
-        surveillance_thread.join(timeout=3)
-        logger.info("Surveillance threads stopped.")
+        _shutdown_all()
+
+    # OS signal handler (SIGINT / SIGTERM — e.g. kill, systemd stop)
+    def _signal_handler(sig, frame):
+        logger.info("Signal %s received — initiating graceful shutdown.", sig)
+        _shutdown_all()
+        if _uvicorn_server:
+            _uvicorn_server[0].should_exit = True
+
+    signal.signal(signal.SIGINT, _signal_handler)
+    signal.signal(signal.SIGTERM, _signal_handler)
 
     # Start FastAPI dashboard
     dashboard_cfg = config.get("dashboard", {})
@@ -556,12 +619,112 @@ def main():
         generate_self_signed_cert(cert_file, key_file)
 
     logger.info("Dashboard starting at %s://%s:%d", "https" if ssl_enabled else "http", host, port)
-    uvicorn.run(
+    server = uvicorn.Server(uvicorn.Config(
         app, host=host, port=port, log_level="info",
         ssl_certfile=str(cert_file) if ssl_enabled else None,
         ssl_keyfile=str(key_file) if ssl_enabled else None,
-    )
+    ))
+    _uvicorn_server.append(server)
+    server.run()
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────────
+
+PID_FILE  = Path("logs/omniguard.pid")
+STOP_FILE = Path("logs/omniguard.stop")
+
+
+def _write_pid():
+    PID_FILE.parent.mkdir(exist_ok=True)
+    PID_FILE.write_text(str(os.getpid()))
+
+
+def _read_pid():
+    try:
+        return int(PID_FILE.read_text().strip())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def _pid_running(pid):
+    """Return True if a process with this PID is alive."""
+    try:
+        os.kill(pid, 0)
+        return True
+    except (OSError, ProcessLookupError, SystemError):
+        return False
+
+
+def cmd_start():
+    pid = _read_pid()
+    if pid and _pid_running(pid):
+        print(f"OmniGuard is already running (PID {pid}).")
+        return
+    _write_pid()
+    print(f"Starting OmniGuard (PID {os.getpid()})...")
+    main()
+
+
+def cmd_stop(force=False):
+    pid = _read_pid()
+    if pid is None:
+        print("OmniGuard is not running (no PID file).")
+        return
+    if not _pid_running(pid):
+        print(f"No process found for PID {pid} — cleaning up stale PID file.")
+        PID_FILE.unlink(missing_ok=True)
+        return
+    if force:
+        print(f"Force-stopping OmniGuard (PID {pid})...")
+        if sys.platform == "win32":
+            os.system(f"taskkill /F /PID {pid}")
+        else:
+            os.kill(pid, signal.SIGKILL)
+        PID_FILE.unlink(missing_ok=True)
+        print("Done.")
+        return
+    print(f"Stopping OmniGuard (PID {pid})...")
+    print(f"Writing stop flag for PID {pid}...")
+    STOP_FILE.parent.mkdir(exist_ok=True)
+    STOP_FILE.write_text(str(pid))
+    for _ in range(30):
+        time.sleep(0.5)
+        if not _pid_running(pid):
+            PID_FILE.unlink(missing_ok=True)
+            STOP_FILE.unlink(missing_ok=True)
+            print("OmniGuard stopped.")
+            return
+    print("Process did not exit in time. Force-killing...")
+    STOP_FILE.unlink(missing_ok=True)
+    if sys.platform == "win32":
+        os.system(f"taskkill /F /PID {pid}")
+    else:
+        os.kill(pid, signal.SIGKILL)
+    PID_FILE.unlink(missing_ok=True)
+    print("Done.")
+
+
+def cmd_status():
+    pid = _read_pid()
+    if pid is None:
+        print("OmniGuard: STOPPED (no PID file)")
+        return
+    if _pid_running(pid):
+        print(f"OmniGuard: RUNNING (PID {pid})")
+    else:
+        print(f"OmniGuard: STOPPED (stale PID {pid})")
+        PID_FILE.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "start"
+    if cmd == "start":
+        cmd_start()
+    elif cmd == "stop":
+        cmd_stop(force="--force" in sys.argv)
+    elif cmd == "status":
+        cmd_status()
+    else:
+        print("Usage: python main.py [start|stop [--force]|status]")
+        sys.exit(1)

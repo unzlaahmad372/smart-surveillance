@@ -112,3 +112,14 @@ Email and WhatsApp send at most one message per kind of alert in 5 minutes; the 
 ```bash
 python -m unittest tests.test_core tests.test_camera tests.test_recording_upload tests.test_identity tests.test_faces tests.test_multicam
 ```
+
+## Running
+
+```bash
+python main.py           # start OmniGuard (same as: python main.py start)
+python main.py stop      # graceful stop (from a second terminal)
+python main.py stop --force
+python main.py status    # check if running
+```
+
+On Windows: `start.bat`, `stop.bat`, `stop.bat --force`.

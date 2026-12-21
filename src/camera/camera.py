@@ -321,6 +321,24 @@ class Camera:
             )
             time.sleep(1.0 / STREAM_FPS)
 
+    async def generate_frames_async(self):
+        """Async MJPEG generator: non-blocking, does not stall the event loop."""
+        import asyncio
+        interval = 1.0 / STREAM_FPS
+        last_data = None
+        while True:
+            with self._jpeg_lock:
+                data = self._jpeg_bytes
+            if data is None or data is last_data:
+                await asyncio.sleep(interval)
+                continue
+            last_data = data
+            yield (
+                b"--frame\r\n"
+                b"Content-Type: image/jpeg\r\n\r\n" + data + b"\r\n"
+            )
+            await asyncio.sleep(interval)
+
     @property
     def is_opened(self):
         return self.cap is not None and self.cap.isOpened()

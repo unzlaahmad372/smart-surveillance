@@ -22,6 +22,8 @@ import bcrypt
 from src.camera.hikvision import mask_url
 from src.decision_engine.engine import ROI_REF_SIZE
 
+logger = logging.getLogger(__name__)
+
 SESSION_TIMEOUT = 30 * 60  # 30 minutes
 
 from src.storage.database import (
@@ -81,6 +83,7 @@ face_recognizer_instance = None
 recorder_instance = None
 current_frame_detections = {}  # {camera name: detections}, updated by the surveillance loop
 arm_scheduler_instance = None
+_shutdown_callback = None  # set from main.py to trigger graceful shutdown
 
 
 def console_log_enabled() -> bool:
@@ -92,8 +95,9 @@ def apply_log_level(level_str: str):
     logging.getLogger().handlers[1].setLevel(level)  # StreamHandler is index 1
 
 
-def set_instances(camera, detector, engine, face_recognizer=None, recorder=None, arm_scheduler=None, cameras=None):
-    global cameras_instance
+def set_instances(camera, detector, engine, face_recognizer=None, recorder=None, arm_scheduler=None,
+                  cameras=None, shutdown_callback=None):
+    global cameras_instance, _shutdown_callback
     cameras_instance = list(cameras) if cameras else ([camera] if camera else [])
     global camera_instance, detector_instance, decision_engine_instance, face_recognizer_instance, recorder_instance, arm_scheduler_instance
     camera_instance = camera
@@ -102,6 +106,7 @@ def set_instances(camera, detector, engine, face_recognizer=None, recorder=None,
     face_recognizer_instance = face_recognizer
     recorder_instance = recorder
     arm_scheduler_instance = arm_scheduler
+    _shutdown_callback = shutdown_callback
 
 
 def update_current_detections(detections):
@@ -203,7 +208,7 @@ async def video_feed(request: Request, cam: int = 0):
     if not 0 <= cam < len(cameras_instance):
         raise HTTPException(status_code=503, detail="Camera not available")
     return StreamingResponse(
-        cameras_instance[cam].generate_frames(),
+        cameras_instance[cam].generate_frames_async(),
         media_type="multipart/x-mixed-replace; boundary=frame",
     )
 
@@ -1006,6 +1011,22 @@ async def set_recording_retention(request: Request, days: int = Form(...)):
     if recorder_instance:
         recorder_instance.retention_days = days
     return JSONResponse({"retention_days": days})
+
+
+# --- Shutdown ---
+
+@app.post("/api/shutdown")
+async def shutdown(request: Request, admin_password: str = Form(...)):
+    user = require_login(request)
+    admin = get_admin(user)
+    if not admin or not bcrypt.checkpw(admin_password.encode(), admin["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Invalid admin password")
+    log_activity(user, "shutdown", "Graceful shutdown requested", request.client.host)
+    logger.info("Shutdown requested by user '%s' via dashboard.", user)
+    if _shutdown_callback:
+        import threading
+        threading.Thread(target=_shutdown_callback, daemon=True).start()
+    return JSONResponse({"message": "Shutting down..."})
 
 
 # --- Arm Schedule ---

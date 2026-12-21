@@ -68,6 +68,18 @@ class TestDecisionEngine(unittest.TestCase):
         engine = self._make_engine(roi_coords=[0, 0, 50, 50])
         self.assertFalse(engine.is_in_roi([200, 200, 400, 400]))
 
+    def test_roi_half_of_box_needed(self):
+        # brother's rule (merged 21 Dec 2026): at least 50% of the box inside the ROI
+        engine = self._make_engine(roi_coords=[0, 0, 100, 100])
+        self.assertTrue(engine.is_in_roi([0, 0, 100, 200]))     # exactly half inside
+        self.assertFalse(engine.is_in_roi([50, 50, 150, 150]))  # a quarter inside
+
+    def test_roi_scaled_from_small_frame(self):
+        # ROI is stored for 1280x720; a 640x360 box at the same place must match
+        engine = self._make_engine(roi_coords=[0, 0, 640, 360])
+        self.assertTrue(engine.is_in_roi([0, 0, 300, 170], frame_size=(640, 360)))
+        self.assertFalse(engine.is_in_roi([330, 190, 640, 360], frame_size=(640, 360)))
+
     def test_visitor_mode_toggle(self):
         engine = self._make_engine(visitor_mode=False)
         self.assertFalse(engine.visitor_mode)

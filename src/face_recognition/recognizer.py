@@ -10,6 +10,7 @@ Changes (Unzla's version):
 """
 
 import os
+os.environ.setdefault("TF_FORCE_GPU_ALLOW_GROWTH", "true")
 import cv2
 import logging
 import threading

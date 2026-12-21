@@ -21,18 +21,27 @@ class DecisionEngine:
         self.visitor_cooldown = visitor_cooldown
 
     def is_in_roi(self, bbox, frame_size=ROI_REF_SIZE):
-        """Check if the box centre is inside the ROI. frame_size is (width, height)."""
+        """Check if the detection box lies in the Region of Interest.
+
+        The ROI is stored for ROI_REF_SIZE, so the box is first scaled from the
+        real frame size (width, height). Uses intersection-over-detection-area:
+        triggers if at least 50% of the detection box lies inside the ROI.
+        """
         if self.roi_coords is None:
             return True
 
         rx1, ry1, rx2, ry2 = self.roi_coords
-        bx1, by1, bx2, by2 = bbox
+        sx = ROI_REF_SIZE[0] / frame_size[0]
+        sy = ROI_REF_SIZE[1] / frame_size[1]
+        bx1, by1, bx2, by2 = bbox[0] * sx, bbox[1] * sy, bbox[2] * sx, bbox[3] * sy
 
-        # Check if center of detection is inside ROI
-        cx = (bx1 + bx2) / 2 * ROI_REF_SIZE[0] / frame_size[0]
-        cy = (by1 + by2) / 2 * ROI_REF_SIZE[1] / frame_size[1]
+        # Intersection rectangle
+        ix1, iy1 = max(rx1, bx1), max(ry1, by1)
+        ix2, iy2 = min(rx2, bx2), min(ry2, by2)
+        inter_area = max(0, ix2 - ix1) * max(0, iy2 - iy1)
 
-        return rx1 <= cx <= rx2 and ry1 <= cy <= ry2
+        det_area = max(1, (bx2 - bx1) * (by2 - by1))
+        return (inter_area / det_area) >= 0.5
 
     def passes_confidence(self, confidence):
         """Check if detection confidence meets threshold."""
