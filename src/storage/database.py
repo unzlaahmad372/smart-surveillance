@@ -1,16 +1,83 @@
 """Database module for OmniGuard - SQLite operations."""
 
+import os
+import base64
 import sqlite3
 import uuid
+import threading
 from pathlib import Path
 
 DB_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "omniguard.db"
 
+# Thread-local connection pool: one persistent connection per thread.
+_local = threading.local()
+
+
+def _close_thread_connection():
+    """Close and discard the thread-local connection if open."""
+    conn = getattr(_local, "conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        _local.conn = None
+
+
+# Keys whose values are encrypted at rest in the settings table.
+_SENSITIVE_KEYS = {
+    "smtp_password", "twilio_token", "twilio_sid",
+    "smtp_username", "twilio_from", "twilio_to",
+}
+
+
+def _get_fernet():
+    """Return a Fernet instance keyed from SECRET_KEY, or None if unavailable."""
+    secret = os.getenv("SECRET_KEY", "")
+    if not secret:
+        return None
+    try:
+        from cryptography.fernet import Fernet
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+        kdf = PBKDF2HMAC(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=b"omniguard_settings_v1",
+            iterations=100_000,
+        )
+        key = base64.urlsafe_b64encode(kdf.derive(secret.encode()))
+        return Fernet(key)
+    except Exception:
+        return None
+
+
+def _encrypt(value: str) -> str:
+    f = _get_fernet()
+    if f is None:
+        return value
+    return f.encrypt(value.encode()).decode()
+
+
+def _decrypt(value: str) -> str:
+    f = _get_fernet()
+    if f is None:
+        return value
+    try:
+        return f.decrypt(value.encode()).decode()
+    except Exception:
+        # Value was stored before encryption was enabled — return as-is
+        return value
+
 
 def get_connection():
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
-    conn.row_factory = sqlite3.Row
+    """Return the thread-local SQLite connection, creating it if needed."""
+    conn = getattr(_local, "conn", None)
+    if conn is None:
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        _local.conn = conn
     return conn
 
 
@@ -99,7 +166,6 @@ def init_db():
         );
     """)
     conn.commit()
-    conn.close()
 
 
 # --- Admin Operations ---
@@ -111,37 +177,30 @@ def create_admin(username: str, password_hash: str):
         (username, password_hash),
     )
     conn.commit()
-    conn.close()
 
 
 def get_admin(username: str):
     conn = get_connection()
-    row = conn.execute(
+    return conn.execute(
         "SELECT * FROM admins WHERE username = ?", (username,)
     ).fetchone()
-    conn.close()
-    return row
 
 
 def get_all_admins():
     conn = get_connection()
-    rows = conn.execute("SELECT id, username, created_at FROM admins ORDER BY id").fetchall()
-    conn.close()
-    return rows
+    return conn.execute("SELECT id, username, created_at FROM admins ORDER BY id").fetchall()
 
 
 def delete_admin(admin_id: int):
     conn = get_connection()
     conn.execute("DELETE FROM admins WHERE id = ?", (admin_id,))
     conn.commit()
-    conn.close()
 
 
 def update_admin_password(username: str, new_hash: str):
     conn = get_connection()
     conn.execute("UPDATE admins SET password_hash = ? WHERE username = ?", (new_hash, username))
     conn.commit()
-    conn.close()
 
 
 # --- Authorized Users Operations ---
@@ -153,21 +212,17 @@ def add_authorized_user(name: str, face_encoding: bytes, image_path: str):
         (name, face_encoding, image_path),
     )
     conn.commit()
-    conn.close()
 
 
 def get_all_authorized_users():
     conn = get_connection()
-    rows = conn.execute("SELECT * FROM authorized_users").fetchall()
-    conn.close()
-    return rows
+    return conn.execute("SELECT * FROM authorized_users").fetchall()
 
 
 def delete_authorized_user(user_id: int):
     conn = get_connection()
     conn.execute("DELETE FROM authorized_users WHERE id = ?", (user_id,))
     conn.commit()
-    conn.close()
 
 
 # --- Detection Operations ---
@@ -195,7 +250,6 @@ def log_detection(detection_class: str, confidence: float, severity: str = "info
     )
     detection_id = cursor.lastrowid
     conn.commit()
-    conn.close()
     return detection_id
 
 
@@ -216,7 +270,6 @@ def update_detection(detection_id: int, confidence: float, evidence_path: str = 
             (confidence, detection_id),
         )
     conn.commit()
-    conn.close()
 
 
 def get_detections(limit: int = 50, severity: str = None, detection_class: str = None):
@@ -234,9 +287,7 @@ def get_detections(limit: int = 50, severity: str = None, detection_class: str =
         query += " WHERE " + " AND ".join(filters)
     query += " ORDER BY timestamp DESC LIMIT ?"
     params.append(limit)
-    rows = conn.execute(query, params).fetchall()
-    conn.close()
-    return rows
+    return conn.execute(query, params).fetchall()
 
 
 def get_detection_stats():
@@ -248,7 +299,6 @@ def get_detection_stats():
     stats["today"] = conn.execute(
         "SELECT COUNT(*) FROM detections WHERE date(timestamp) = date('now')"
     ).fetchone()[0]
-    conn.close()
     return stats
 
 
@@ -261,8 +311,6 @@ def get_detections_by_hour():
         WHERE timestamp >= datetime('now', '-24 hours')
         GROUP BY hour ORDER BY hour
     """).fetchall()
-    conn.close()
-    # Fill all 24 hours
     data = {str(i).zfill(2): 0 for i in range(24)}
     for row in rows:
         data[row["hour"]] = row["count"]
@@ -276,7 +324,6 @@ def delete_detection(detection_id: int):
     conn.execute("DELETE FROM alerts WHERE detection_id = ?", (detection_id,))
     conn.execute("DELETE FROM detections WHERE id = ?", (detection_id,))
     conn.commit()
-    conn.close()
 
 
 def delete_all_detections():
@@ -284,21 +331,18 @@ def delete_all_detections():
     conn.execute("DELETE FROM alerts")
     conn.execute("DELETE FROM detections")
     conn.commit()
-    conn.close()
 
 
 def delete_alert(alert_id: int):
     conn = get_connection()
     conn.execute("DELETE FROM alerts WHERE id = ?", (alert_id,))
     conn.commit()
-    conn.close()
 
 
 def delete_all_alerts():
     conn = get_connection()
     conn.execute("DELETE FROM alerts")
     conn.commit()
-    conn.close()
 
 
 def log_alert(detection_id: int, alert_type: str, severity: str, message: str, sent_via: str):
@@ -308,35 +352,33 @@ def log_alert(detection_id: int, alert_type: str, severity: str, message: str, s
         (detection_id, alert_type, severity, message, sent_via),
     )
     conn.commit()
-    conn.close()
 
 
 def get_alerts(limit: int = 50):
     conn = get_connection()
-    rows = conn.execute(
+    return conn.execute(
         "SELECT * FROM alerts ORDER BY sent_at DESC LIMIT ?", (limit,)
     ).fetchall()
-    conn.close()
-    return rows
 
 
 # --- Settings Operations ---
 
 def set_setting(key: str, value: str):
+    stored = _encrypt(value) if key in _SENSITIVE_KEYS else value
     conn = get_connection()
     conn.execute(
         "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-        (key, value),
+        (key, stored),
     )
     conn.commit()
-    conn.close()
 
 
 def get_setting(key: str, default: str = None):
     conn = get_connection()
     row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
-    conn.close()
-    return row["value"] if row else default
+    if row is None:
+        return default
+    return _decrypt(row["value"]) if key in _SENSITIVE_KEYS else row["value"]
 
 
 # --- Activity Log ---
@@ -348,16 +390,13 @@ def log_activity(username: str, action: str, detail: str = None, ip_address: str
         (username, action, detail, ip_address),
     )
     conn.commit()
-    conn.close()
 
 
 def get_activity_log(limit: int = 100):
     conn = get_connection()
-    rows = conn.execute(
+    return conn.execute(
         "SELECT * FROM activity_log ORDER BY timestamp DESC LIMIT ?", (limit,)
     ).fetchall()
-    conn.close()
-    return rows
 
 
 # --- Alert Acknowledgement ---
@@ -366,32 +405,26 @@ def acknowledge_alert(alert_id: int):
     conn = get_connection()
     conn.execute("UPDATE alerts SET acknowledged = 1 WHERE id = ?", (alert_id,))
     conn.commit()
-    conn.close()
 
 
 def get_unacknowledged_count():
     conn = get_connection()
-    count = conn.execute("SELECT COUNT(*) FROM alerts WHERE acknowledged = 0").fetchone()[0]
-    conn.close()
-    return count
+    return conn.execute("SELECT COUNT(*) FROM alerts WHERE acknowledged = 0").fetchone()[0]
 
 
 # --- Evidence Cleanup ---
 
 def get_evidence_files():
     conn = get_connection()
-    rows = conn.execute(
+    return conn.execute(
         "SELECT id, evidence_path, timestamp FROM detections WHERE evidence_path IS NOT NULL ORDER BY timestamp DESC"
     ).fetchall()
-    conn.close()
-    return rows
 
 
 def clear_evidence_path(detection_id: int):
     conn = get_connection()
     conn.execute("UPDATE detections SET evidence_path = NULL WHERE id = ?", (detection_id,))
     conn.commit()
-    conn.close()
 
 
 # --- Recording Operations ---
@@ -405,7 +438,6 @@ def log_recording(filename: str, filepath: str, mode: str,
         (filename, filepath, mode, detection_id, size_bytes, duration_seconds),
     )
     conn.commit()
-    conn.close()
 
 
 def get_recordings(limit: int = 100, mode: str = None):
@@ -417,9 +449,7 @@ def get_recordings(limit: int = 100, mode: str = None):
         params.append(mode)
     query += " ORDER BY started_at DESC LIMIT ?"
     params.append(limit)
-    rows = conn.execute(query, params).fetchall()
-    conn.close()
-    return rows
+    return conn.execute(query, params).fetchall()
 
 
 def delete_recording(recording_id: int):
@@ -429,13 +459,11 @@ def delete_recording(recording_id: int):
         Path(row["filepath"]).unlink(missing_ok=True)
     conn.execute("DELETE FROM recordings WHERE id = ?", (recording_id,))
     conn.commit()
-    conn.close()
 
 
 def get_recording_stats():
     conn = get_connection()
     total = conn.execute("SELECT COUNT(*), SUM(size_bytes) FROM recordings").fetchone()
-    conn.close()
     return {"count": total[0] or 0, "total_bytes": total[1] or 0}
 
 
@@ -447,10 +475,14 @@ def backup_db(dest_path: Path):
     dst = sqlite3.connect(str(dest_path))
     src.backup(dst)
     dst.close()
-    src.close()
 
 
 def restore_db(src_path: Path):
-    """Replace the live database with src_path."""
-    import shutil
-    shutil.copy2(str(src_path), str(DB_PATH))
+    """Replace the live database with src_path using SQLite backup API."""
+    # Close the thread-local connection so the restore can overwrite the live DB.
+    _close_thread_connection()
+    src = sqlite3.connect(str(src_path))
+    dst = sqlite3.connect(str(DB_PATH))
+    src.backup(dst)
+    dst.close()
+    src.close()

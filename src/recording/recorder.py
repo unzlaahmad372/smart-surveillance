@@ -9,9 +9,31 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-FOURCC = cv2.VideoWriter_fourcc(*"XVID")
 STREAM_FPS = 20
 FRAME_W, FRAME_H = 640, 360
+
+
+def _make_writer(path: Path, fps: int, size: tuple) -> tuple:
+    """Try H.264/MP4 first, fall back to XVID/AVI.
+    Returns (VideoWriter, actual_path).
+    """
+    mp4_path = path.with_suffix(".mp4")
+    writer = cv2.VideoWriter(
+        str(mp4_path),
+        cv2.VideoWriter_fourcc(*"mp4v"),
+        fps, size,
+    )
+    if writer.isOpened():
+        return writer, mp4_path
+    writer.release()
+    # Fallback to XVID/AVI
+    avi_path = path.with_suffix(".avi")
+    writer = cv2.VideoWriter(
+        str(avi_path),
+        cv2.VideoWriter_fourcc(*"XVID"),
+        fps, size,
+    )
+    return writer, avi_path
 
 
 class Recorder:
@@ -106,22 +128,20 @@ class Recorder:
             return
         with self._lock:
             if self._event_writer:
-                # Extend end time if another event fires during recording
                 self._event_end_time = time.time() + self.post_event_seconds
                 return
             path = self._make_path("events", detection_id)
-            writer = cv2.VideoWriter(str(path), FOURCC, STREAM_FPS, (FRAME_W, FRAME_H))
+            writer, actual_path = _make_writer(path, STREAM_FPS, (FRAME_W, FRAME_H))
             if not writer.isOpened():
-                logger.error("Failed to open event VideoWriter: %s", path)
+                logger.error("Failed to open event VideoWriter: %s", actual_path)
                 return
-            # Flush pre-event buffer
             for _, f in self._pre_buffer:
                 writer.write(f)
             self._event_writer = writer
-            self._event_path = path
+            self._event_path = actual_path
             self._event_detection_id = detection_id
             self._event_end_time = time.time() + self.post_event_seconds
-            logger.info("Event recording started: %s", path.name)
+            logger.info("Event recording started: %s", actual_path.name)
 
     # ── Internal ──────────────────────────────────────────────────────────────
 
@@ -142,14 +162,14 @@ class Recorder:
 
     def _open_new_segment(self):
         path = self._make_path("continuous")
-        writer = cv2.VideoWriter(str(path), FOURCC, STREAM_FPS, (FRAME_W, FRAME_H))
+        writer, actual_path = _make_writer(path, STREAM_FPS, (FRAME_W, FRAME_H))
         if not writer.isOpened():
-            logger.error("Failed to open continuous VideoWriter: %s", path)
+            logger.error("Failed to open continuous VideoWriter: %s", actual_path)
             return
         self._writer = writer
-        self._segment_path = path
+        self._segment_path = actual_path
         self._segment_start = time.time()
-        logger.info("New continuous segment: %s", path.name)
+        logger.info("New continuous segment: %s", actual_path.name)
 
     def _close_writer(self, writer, path, mode, detection_id=None):
         if writer is None:
@@ -180,17 +200,20 @@ class Recorder:
     def _make_path(self, subdir, detection_id=None):
         ts = time.strftime("%Y%m%d_%H%M%S")
         suffix = f"_det{detection_id}" if detection_id else ""
-        return self.recordings_dir / subdir / f"rec_{ts}{suffix}.avi"
+        # Extension is determined by _make_writer; use .mp4 as the stem
+        return self.recordings_dir / subdir / f"rec_{ts}{suffix}.mp4"
 
     def _prune_old_recordings(self):
         """Delete recordings older than retention_days."""
         cutoff = time.time() - self.retention_days * 86400
         for subdir in ("continuous", "events"):
-            for f in (self.recordings_dir / subdir).glob("*.avi"):
+            for f in (self.recordings_dir / subdir).iterdir():
+                if f.suffix.lower() not in (".avi", ".mp4"):
+                    continue
                 try:
                     if f.stat().st_mtime < cutoff:
                         f.unlink()
-                        f.with_suffix(".jpg").unlink(missing_ok=True)  # orphaned thumbnail
+                        f.with_suffix(".jpg").unlink(missing_ok=True)
                         logger.info("Pruned old recording: %s", f.name)
                 except OSError:
                     pass

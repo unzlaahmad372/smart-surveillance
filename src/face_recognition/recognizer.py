@@ -1,5 +1,8 @@
 """Face Recognition module for OmniGuard - DeepFace-based identity verification."""
 
+import os
+os.environ.setdefault("TF_FORCE_GPU_ALLOW_GROWTH", "true")
+
 import cv2
 import logging
 import threading
@@ -78,6 +81,8 @@ class FaceRecognizer:
             except Exception as e:
                 logger.debug("DeepFace error comparing with %s: %s", ref_img, e)
                 return name, 1.0, False
+            finally:
+                Path(temp_path).unlink(missing_ok=True)
 
         # Submit all comparisons in parallel
         futures = {

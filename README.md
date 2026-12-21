@@ -71,4 +71,21 @@ smart-surveillance/
 
 ## Camera Setup
 
-Install **IP Webcam** app on your Android phone and start the server. Update the camera source URL in `config/settings.yaml`.
+OmniGuard supports two camera modes:
+
+**Laptop / USB webcam (default):**
+Set `source: 0` in `config/settings.yaml` (0 = first webcam).
+
+**Android IP Webcam:**
+1. Install the **IP Webcam** app on your Android phone
+2. Start the server in the app
+3. Set `source: "http://<phone-ip>:8080/video"` in `config/settings.yaml`
+
+## Running
+
+```bash
+start.bat        # start OmniGuard
+stop.bat         # graceful stop
+stop.bat --force # force kill
+python main.py status  # check if running
+```

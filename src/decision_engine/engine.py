@@ -16,18 +16,25 @@ class DecisionEngine:
         self.visitor_cooldown = visitor_cooldown
 
     def is_in_roi(self, bbox):
-        """Check if detection bounding box is within the Region of Interest."""
+        """Check if detection bounding box overlaps the Region of Interest.
+
+        Uses intersection-over-detection-area (IoD): triggers if at least 50%
+        of the detection box lies inside the ROI. This is more accurate than
+        a center-point check for large objects partially inside the ROI.
+        """
         if self.roi_coords is None:
             return True
 
         rx1, ry1, rx2, ry2 = self.roi_coords
         bx1, by1, bx2, by2 = bbox
 
-        # Check if center of detection is inside ROI
-        cx = (bx1 + bx2) // 2
-        cy = (by1 + by2) // 2
+        # Intersection rectangle
+        ix1, iy1 = max(rx1, bx1), max(ry1, by1)
+        ix2, iy2 = min(rx2, bx2), min(ry2, by2)
+        inter_area = max(0, ix2 - ix1) * max(0, iy2 - iy1)
 
-        return rx1 <= cx <= rx2 and ry1 <= cy <= ry2
+        det_area = max(1, (bx2 - bx1) * (by2 - by1))
+        return (inter_area / det_area) >= 0.5
 
     def passes_confidence(self, confidence):
         """Check if detection confidence meets threshold."""

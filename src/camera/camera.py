@@ -37,7 +37,17 @@ class Camera:
         self._stop_event = threading.Event()
 
     def start(self):
-        self._open()
+        retries = 5
+        for attempt in range(1, retries + 1):
+            try:
+                self._open()
+                break
+            except ConnectionError as e:
+                logger.warning("Camera open attempt %d/%d failed: %s", attempt, retries, e)
+                if attempt == retries:
+                    logger.error("Could not open camera after %d attempts. Running without camera.", retries)
+                else:
+                    time.sleep(3)
         threading.Thread(target=self._capture_loop, daemon=True, name="cam-capture").start()
         threading.Thread(target=self._stream_encode_loop, daemon=True, name="cam-encoder").start()
 
@@ -113,19 +123,23 @@ class Camera:
         with self._annotated_lock:
             self.latest_frame = frame
 
-    def generate_frames(self):
-        """Generator for MJPEG stream — serves pre-encoded bytes, no work done here."""
+    async def generate_frames_async(self):
+        """Async generator for MJPEG stream — non-blocking, does not stall the event loop."""
+        import asyncio
+        interval = 1.0 / STREAM_FPS
+        last_data = None
         while True:
             with self._jpeg_lock:
                 data = self._jpeg_bytes
-            if data is None:
-                time.sleep(0.02)
+            if data is None or data is last_data:
+                await asyncio.sleep(interval)
                 continue
+            last_data = data
             yield (
                 b"--frame\r\n"
                 b"Content-Type: image/jpeg\r\n\r\n" + data + b"\r\n"
             )
-            time.sleep(1.0 / STREAM_FPS)
+            await asyncio.sleep(interval)
 
     def _try_reconnect(self):
         time.sleep(RECONNECT_DELAY)

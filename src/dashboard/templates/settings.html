@@ -284,7 +284,19 @@
     <a href="/admin-users"      class="btn btn-ghost btn-sm">◎ Manage Admins</a>
   </div>
 
-  <details>
+  <details style="margin-top:12px;">
+    <summary style="cursor:pointer;color:var(--accent-red);font-size:0.85rem;font-weight:600;">⏻ Shutdown OmniGuard</summary>
+    <form id="shutdownForm" style="margin-top:14px;max-width:400px;display:flex;flex-direction:column;gap:10px;">
+      <div class="form-group">
+        <label class="form-label">Admin Password</label>
+        <input type="password" id="shutdownPassword" class="form-control" placeholder="••••••••" required>
+      </div>
+      <button type="button" class="btn btn-danger" style="width:fit-content;" onclick="shutdownApp()">Shutdown Now</button>
+      <span id="shutdownResult" class="text-xs"></span>
+    </form>
+  </details>
+
+  <details style="margin-top:12px;">
     <summary style="cursor:pointer;color:var(--accent-red);font-size:0.85rem;font-weight:600;">⚠ Restore Database from Backup</summary>
     <form method="post" action="/admin/restore" enctype="multipart/form-data"
           style="margin-top:14px;max-width:400px;display:flex;flex-direction:column;gap:10px;"
@@ -378,6 +390,27 @@ async function testNotif(url, resultId) {
   } catch(e) {
     el.textContent = 'Error';
     el.style.color = 'var(--accent-red)';
+  }
+}
+
+async function shutdownApp() {
+  const pw = document.getElementById('shutdownPassword').value;
+  const el = document.getElementById('shutdownResult');
+  if (!pw) { el.textContent = 'Password required.'; el.style.color='var(--accent-red)'; return; }
+  if (!confirm('Shutdown OmniGuard? The server process will stop.')) return;
+  el.textContent = 'Shutting down…';
+  el.style.color = 'var(--text-muted)';
+  const fd = new FormData();
+  fd.append('admin_password', pw);
+  try {
+    const res = await fetch('/api/shutdown', {method:'POST', body:fd});
+    const data = await res.json();
+    el.textContent = data.message || 'Done.';
+    el.style.color = 'var(--accent-green)';
+  } catch(e) {
+    // Server closed the connection — that means it worked
+    el.textContent = 'Server stopped.';
+    el.style.color = 'var(--accent-green)';
   }
 }
 

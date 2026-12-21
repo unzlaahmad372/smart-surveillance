@@ -74,6 +74,7 @@ face_recognizer_instance = None
 recorder_instance = None
 current_frame_detections = []  # updated each frame by surveillance loop
 arm_scheduler_instance = None
+_shutdown_callback = None  # set from main.py to trigger graceful shutdown
 
 
 def console_log_enabled() -> bool:
@@ -85,14 +86,15 @@ def apply_log_level(level_str: str):
     logging.getLogger().handlers[1].setLevel(level)  # StreamHandler is index 1
 
 
-def set_instances(camera, detector, engine, face_recognizer=None, recorder=None, arm_scheduler=None):
-    global camera_instance, detector_instance, decision_engine_instance, face_recognizer_instance, recorder_instance, arm_scheduler_instance
+def set_instances(camera, detector, engine, face_recognizer=None, recorder=None, arm_scheduler=None, shutdown_callback=None):
+    global camera_instance, detector_instance, decision_engine_instance, face_recognizer_instance, recorder_instance, arm_scheduler_instance, _shutdown_callback
     camera_instance = camera
     detector_instance = detector
     decision_engine_instance = engine
     face_recognizer_instance = face_recognizer
     recorder_instance = recorder
     arm_scheduler_instance = arm_scheduler
+    _shutdown_callback = shutdown_callback
 
 
 def update_current_detections(detections: list):
@@ -192,7 +194,7 @@ async def video_feed(request: Request):
     if camera_instance is None:
         raise HTTPException(status_code=503, detail="Camera not available")
     return StreamingResponse(
-        camera_instance.generate_frames(),
+        camera_instance.generate_frames_async(),
         media_type="multipart/x-mixed-replace; boundary=frame",
     )
 
@@ -290,20 +292,32 @@ async def users_page(request: Request):
     return templates.TemplateResponse("users.html", {"request": request, "users": users_with_count})
 
 
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def _validate_image(photo: UploadFile) -> bool:
+    ext = Path(photo.filename).suffix.lower()
+    return photo.content_type in ALLOWED_IMAGE_TYPES and ext in ALLOWED_IMAGE_EXTS
+
+
 @app.post("/users/add")
 async def add_user(request: Request, name: str = Form(...), photos: List[UploadFile] = File(...)):
     require_login(request)
     name = name.strip()
+    # Sanitize name: allow only alphanumeric, spaces, hyphens, underscores
+    import re
+    if not re.match(r'^[\w\s\-]+$', name) or '..' in name or '/' in name or '\\' in name:
+        raise HTTPException(status_code=400, detail="Invalid name — only letters, numbers, spaces, hyphens and underscores are allowed.")
+    for photo in photos:
+        if not _validate_image(photo):
+            raise HTTPException(status_code=400, detail=f"Invalid file '{photo.filename}' — only JPEG/PNG/WebP images allowed.")
     project_root = Path(__file__).resolve().parent.parent.parent
     faces_dir = project_root / "data" / "faces" / name
     faces_dir.mkdir(parents=True, exist_ok=True)
-
     for photo in photos:
-        safe_name = Path(photo.filename).name  # strip any directory components
-        file_path = faces_dir / safe_name
-        with open(file_path, "wb") as f:
-            f.write(await photo.read())
-
+        file_path = faces_dir / Path(photo.filename).name
+        file_path.write_bytes(await photo.read())
     add_authorized_user(name, b"", str(faces_dir))
     if face_recognizer_instance:
         face_recognizer_instance.load_known_faces()
@@ -314,16 +328,15 @@ async def add_user(request: Request, name: str = Form(...), photos: List[UploadF
 async def add_photo_to_user(request: Request, name: str, photos: List[UploadFile] = File(...)):
     require_login(request)
     name = name.strip()
+    for photo in photos:
+        if not _validate_image(photo):
+            raise HTTPException(status_code=400, detail=f"Invalid file '{photo.filename}' — only JPEG/PNG/WebP images allowed.")
     project_root = Path(__file__).resolve().parent.parent.parent
     faces_dir = project_root / "data" / "faces" / name
     faces_dir.mkdir(parents=True, exist_ok=True)
-
     for photo in photos:
-        safe_name = Path(photo.filename).name  # strip any directory components
-        file_path = faces_dir / safe_name
-        with open(file_path, "wb") as f:
-            f.write(await photo.read())
-
+        file_path = faces_dir / Path(photo.filename).name
+        file_path.write_bytes(await photo.read())
     if face_recognizer_instance:
         face_recognizer_instance.load_known_faces()
     return RedirectResponse(url="/users", status_code=302)
@@ -873,6 +886,7 @@ async def play_recording(request: Request, recording_id: int):
     if not path.exists():
         raise HTTPException(status_code=404, detail="File not found on disk")
 
+    mime = "video/mp4" if path.suffix.lower() == ".mp4" else "video/x-msvideo"
     file_size = path.stat().st_size
     range_header = request.headers.get("range")
 
@@ -894,7 +908,7 @@ async def play_recording(request: Request, recording_id: int):
                     yield data
 
         return StreamingResponse(
-            _stream(), status_code=206, media_type="video/x-msvideo",
+            _stream(), status_code=206, media_type=mime,
             headers={
                 "Content-Range": f"bytes {start}-{end}/{file_size}",
                 "Accept-Ranges": "bytes",
@@ -908,7 +922,7 @@ async def play_recording(request: Request, recording_id: int):
                 yield chunk
 
     return StreamingResponse(
-        _full_stream(), media_type="video/x-msvideo",
+        _full_stream(), media_type=mime,
         headers={"Accept-Ranges": "bytes", "Content-Length": str(file_size)},
     )
 
@@ -944,6 +958,22 @@ async def set_recording_retention(request: Request, days: int = Form(...)):
     if recorder_instance:
         recorder_instance.retention_days = days
     return JSONResponse({"retention_days": days})
+
+
+# --- Shutdown ---
+
+@app.post("/api/shutdown")
+async def shutdown(request: Request, admin_password: str = Form(...)):
+    user = require_login(request)
+    admin = get_admin(user)
+    if not admin or not bcrypt.checkpw(admin_password.encode(), admin["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Invalid admin password")
+    log_activity(user, "shutdown", "Graceful shutdown requested", request.client.host)
+    logger.info("Shutdown requested by user '%s' via dashboard.", user)
+    if _shutdown_callback:
+        import threading
+        threading.Thread(target=_shutdown_callback, daemon=True).start()
+    return JSONResponse({"message": "Shutting down..."})
 
 
 # --- Arm Schedule ---
