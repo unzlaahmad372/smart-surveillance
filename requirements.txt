@@ -11,7 +11,8 @@ torchvision==0.17.0
 
 # Face Recognition (Windows-friendly alternative)
 deepface==0.0.92
-tf-keras
+tensorflow==2.16.2
+tf-keras==2.16.0
 
 # Web Dashboard
 fastapi==0.109.0

@@ -18,6 +18,7 @@ data/weapon-detection/
 data/training/
 data/fire-detection*/
 data/faces/
+data/removed_faces/
 evidence/
 logs/
 

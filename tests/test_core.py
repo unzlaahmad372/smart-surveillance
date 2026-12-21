@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import numpy as np
 from pathlib import Path
+import os
 from unittest.mock import MagicMock, patch
 
 
@@ -219,11 +220,13 @@ class TestDetector(unittest.TestCase):
 
         fake_box = MagicMock()
         fake_box.conf = [0.75]
+        fake_box.cls = [0]
         fake_box.xyxy = [MagicMock()]
         fake_box.xyxy[0].tolist.return_value = [50.0, 60.0, 200.0, 300.0]
 
         fake_result = MagicMock()
         fake_result.boxes = [fake_box]
+        fake_result.names = {0: "weapon"}
 
         fake_yolo = MagicMock()
         fake_yolo.return_value = [fake_result]
@@ -273,11 +276,13 @@ class TestDetector(unittest.TestCase):
         # Build a fake YOLO box result
         fake_box = MagicMock()
         fake_box.conf = [0.82]
+        fake_box.cls = [0]
         fake_box.xyxy = [MagicMock()]
         fake_box.xyxy[0].tolist.return_value = [10.0, 20.0, 100.0, 200.0]
 
         fake_result = MagicMock()
         fake_result.boxes = [fake_box]
+        fake_result.names = {0: "fire"}
 
         fake_yolo = MagicMock()
         fake_yolo.return_value = [fake_result]
@@ -339,6 +344,118 @@ class TestNotifier(unittest.TestCase):
         manager = NotificationManager()
         sent = manager.notify("Subject", "Body")
         self.assertEqual(sent, [])
+
+    def test_email_is_really_sent_with_evidence(self):
+        """Full SMTP conversation is faked; message content is checked."""
+        from src.notifications.notifier import EmailNotifier
+        import os
+        env = {"SMTP_USERNAME": "a@example.com", "SMTP_PASSWORD": "abcd efgh", "EMAIL_RECIPIENT": "b@example.com",
+               "SMTP_PORT": ""}
+        with tempfile.NamedTemporaryFile(suffix=".jpg") as img, patch.dict(os.environ, env), \
+                patch("src.notifications.notifier.smtplib.SMTP") as smtp:
+            img.write(b"\xff\xd8\xff\xe0" + b"0" * 50)
+            img.flush()
+            self.assertTrue(EmailNotifier().send("Fire detected", "Body", img.name))
+        server = smtp.return_value.__enter__.return_value
+        server.login.assert_called_once_with("a@example.com", "abcdefgh")
+        msg = server.send_message.call_args[0][0]
+        self.assertEqual(msg["To"], "b@example.com")
+        self.assertEqual([p.get_content_type() for p in msg.get_payload()], ["text/plain", "image/jpeg"])
+
+    def test_sms_is_off_by_default(self):
+        from src.notifications.notifier import NotificationManager
+        with patch("src.notifications.notifier.EmailNotifier") as email, \
+                patch("src.notifications.notifier.SMSNotifier") as sms:
+            email.return_value.send.return_value = True
+            self.assertEqual(NotificationManager().notify("S", "B"), ["email"])
+            sms.assert_not_called()
+
+    def test_async_notify_does_not_block(self):
+        from src.notifications.notifier import NotificationManager
+        manager, sent = NotificationManager(), []
+        with patch.object(manager, "notify", side_effect=lambda *a: time.sleep(0.5) or ["email"]):
+            started = time.monotonic()
+            manager.notify_async("S", "B", on_sent=sent.append)
+            self.assertLess(time.monotonic() - started, 0.2)
+            manager._queue.join()
+        self.assertEqual(sent, [["email"]])
+
+    def test_one_email_per_kind_in_the_cooldown_time(self):
+        from src.notifications.notifier import NotificationManager
+        manager, mails = NotificationManager({"email": {"cooldown_minutes": 5}}), []
+        answers = [[], ["email"], ["email"], ["email"]]  # the first email fails
+        with patch.object(manager, "notify", side_effect=lambda s, b, e: mails.append((s, b)) or answers.pop(0)):
+            for kind in ("smoke", "smoke", "smoke", "smoke", "fire"):
+                manager.notify_async(kind, "B", kind=kind)
+            manager._queue.join()
+            self.assertEqual([s for s, _ in mails], ["smoke", "smoke", "fire"])
+            manager._last_sent["smoke"] -= 301
+            manager.notify_async("smoke", "B", kind="smoke")
+            manager._queue.join()
+        self.assertIn("2 more alert(s)", mails[-1][1])
+
+
+class TestWhatsApp(unittest.TestCase):
+
+    def test_skipped_when_not_configured(self):
+        from src.notifications.notifier import WhatsAppNotifier
+        with patch.dict(os.environ, {"WHATSAPP_PHONE": "", "WHATSAPP_APIKEY": ""}), \
+                patch("requests.get") as get:
+            self.assertFalse(WhatsAppNotifier().send("x"))
+            get.assert_not_called()
+
+    def test_message_is_sent_and_key_never_logged(self):
+        from src.notifications.notifier import NotificationManager
+        env = {"WHATSAPP_PHONE": "92 300 1234567", "WHATSAPP_APIKEY": "123456", "SMTP_USERNAME": ""}
+        with patch.dict(os.environ, env), patch("requests.get") as get:
+            get.return_value = MagicMock(status_code=200, text="Message queued. You will receive it in a few seconds.")
+            sent = NotificationManager({"whatsapp": {"enabled": True}}).notify("CRITICAL: Weapon detected", "B")
+            self.assertEqual(sent, ["whatsapp"])
+            params = get.call_args.kwargs["params"]
+            self.assertEqual((params["phone"], params["apikey"]), ("923001234567", "123456"))
+            self.assertIn("Weapon detected", params["text"])
+            get.side_effect = ConnectionError("https://api.callmebot.com/whatsapp.php?apikey=123456")
+            with self.assertLogs("src.notifications.notifier", "ERROR") as logs:
+                self.assertEqual(NotificationManager({"whatsapp": {"enabled": True}}).notify("S", "B"), [])
+            self.assertNotIn("123456", " ".join(logs.output))
+
+    def test_wrong_key_is_not_counted_as_sent(self):
+        from src.notifications.notifier import WhatsAppNotifier
+        with patch.dict(os.environ, {"WHATSAPP_PHONE": "1", "WHATSAPP_APIKEY": "2"}), patch("requests.get") as get:
+            get.return_value = MagicMock(status_code=200, text="APIKey is invalid.")
+            self.assertFalse(WhatsAppNotifier().send("x"))
+
+
+class TestWeaponSizes(unittest.TestCase):
+
+    def test_weapon_is_looked_for_at_two_sizes_and_counted_once(self):
+        from src.detection.detector import Detector
+        import torch
+        def result(*boxes):
+            return [MagicMock(names={0: "pistol", 1: "smartphone", 2: "knife"},
+                              boxes=[MagicMock(cls=[c], conf=[p], xyxy=[torch.tensor(b)]) for c, p, b in boxes])]
+        near = (2, .8, [100., 100., 300., 200.])
+        answers = {640: result(near, (1, .9, [400., 100., 450., 200.])),
+                   1280: result((2, .85, [102., 101., 301., 199.]), (0, .78, [900., 300., 930., 330.]))}
+        detector = Detector(weapon_confidence=0.75)
+        detector.weapon_model = lambda frame, imgsz, **k: answers[imgsz]
+        found = detector._detect_weapon(np.zeros((720, 1280, 3), np.uint8))
+        self.assertEqual([(d["label"], d["confidence"]) for d in found], [("knife", .85), ("pistol", .78)])
+
+
+class TestHazeFilter(unittest.TestCase):
+
+    def test_whole_picture_smoke_needs_more_confidence(self):
+        from src.detection.detector import Detector
+        import torch
+        def box(cls, conf, xyxy):
+            return MagicMock(cls=[cls], conf=[conf], xyxy=[torch.tensor(xyxy)])
+        whole, small = [0., 5., 640., 480.], [10., 10., 200., 200.]
+        boxes = [box(0, .83, whole), box(0, .9, whole), box(0, .8, small), box(1, .8, whole)]
+        detector = Detector(fire_confidence=0.75)
+        detector.fire_model = lambda *a, **k: [MagicMock(names={0: "smoke", 1: "fire"}, boxes=boxes)]
+        found = detector._detect_fire(np.zeros((480, 640, 3), np.uint8))
+        self.assertEqual([(d["label"], d["confidence"]) for d in found], [("smoke", .9), ("smoke", .8), ("fire", .8)])
 
 
 if __name__ == "__main__":

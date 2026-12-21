@@ -143,7 +143,7 @@
       </div>
       <div class="form-group">
         <label class="form-label">App Password</label>
-        <input type="password" name="smtp_password" class="form-control" value="{{ smtp_password }}" placeholder="••••••••">
+        <input type="password" name="smtp_password" class="form-control" value="" autocomplete="new-password" placeholder="{{ 'Saved. Leave empty to keep it' if smtp_password_set else 'Gmail app password' }}">
       </div>
       <div class="form-group">
         <label class="form-label">Recipient Email</label>
@@ -161,33 +161,6 @@
 
   <!-- Right -->
   <div style="display:flex;flex-direction:column;gap:16px;">
-
-    <div class="card">
-      <div class="section-header"><div class="section-title">SMS Notifications</div></div>
-      <div class="form-group">
-        <label class="form-label">Twilio Account SID</label>
-        <input type="text" name="twilio_sid" class="form-control" value="{{ twilio_sid }}" placeholder="ACxxxxxxxxxxxxxxxx">
-      </div>
-      <div class="form-group">
-        <label class="form-label">Auth Token</label>
-        <input type="password" name="twilio_token" class="form-control" value="{{ twilio_token }}" placeholder="••••••••">
-      </div>
-      <div class="form-group">
-        <label class="form-label">From Number</label>
-        <input type="text" name="twilio_from" class="form-control" value="{{ twilio_from }}" placeholder="+12345678900">
-      </div>
-      <div class="form-group">
-        <label class="form-label">To Number</label>
-        <input type="text" name="twilio_to" class="form-control" value="{{ twilio_to }}" placeholder="+447911123456">
-      </div>
-      {% if twilio_sid and twilio_to %}
-      <div class="badge badge-secure" style="margin-bottom:12px;">✓ Configured</div>
-      {% else %}
-      <div class="text-xs text-muted" style="margin-bottom:12px;">Not configured — SMS alerts disabled</div>
-      {% endif %}
-      <button type="button" onclick="testNotif('/settings/test_sms','smsResult')" class="btn btn-ghost btn-sm">Send Test SMS</button>
-      <span id="smsResult" class="text-sm" style="margin-left:8px;"></span>
-    </div>
 
     <div class="card">
       <div class="section-header"><div class="section-title">Detection Models</div></div>
@@ -266,7 +239,7 @@
   <form method="post" action="/settings/camera" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
     <div style="flex:1;min-width:200px;">
       <label class="form-label">Source</label>
-      <input type="text" name="camera_source" class="form-control" value="{{ camera_source }}" placeholder="0 or http://192.168.x.x:8080/video">
+      <input type="text" name="camera_source" class="form-control" value="{{ camera_source }}" placeholder="auto, hikvision, or 0 for webcam">
     </div>
     <button type="submit" class="btn btn-secondary">Apply</button>
   </form>

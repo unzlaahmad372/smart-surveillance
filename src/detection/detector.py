@@ -7,16 +7,38 @@ from ultralytics import YOLO
 
 logger = logging.getLogger(__name__)
 
+# Only these classes raise a weapon alert. The retrained model also knows phone,
+# wallet, banknote and card, so it can tell them apart from a weapon.
+WEAPON_CLASSES = {"weapon", "pistol", "knife", "gun", "handgun", "rifle"}
+# The fire model takes hazy room light for smoke and then marks the whole picture (0.75-0.83 live).
+# Such a box needs more confidence. Checked on 700 D-Fire pictures: 0 of 71 smoke finds are lost.
+HAZE_SHARE, HAZE_CONFIDENCE = 0.6, 0.87
+# The weapon model looks at each picture twice: 640 finds weapons close to the camera,
+# 1280 finds small ones far away. Tested 21 Dec 2026 (conf 0.75): close 87.7% -> 89.7%,
+# far (1/5 of the picture) 9.3% -> 49.3%; false alarms stay 0% on home and everyday pictures.
+WEAPON_SIZES = (640, 1280)
+
+
+def _overlap(a, b):
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - ix * iy
+    return ix * iy / union if union > 0 else 0.0
+
 
 class Detector:
     def __init__(self, model_path="models/omniguard_yolov8.pt",
                  fire_model_path="models/fire_detector.pt",
                  weapon_model_path="models/weapon_detector.pt",
-                 confidence=0.5):
+                 confidence=0.5,
+                 fire_confidence=0.75,
+                 weapon_confidence=0.75):
         self.model_path = model_path
         self.fire_model_path = fire_model_path
         self.weapon_model_path = weapon_model_path
-        self.confidence = confidence
+        self.confidence = confidence              # person threshold
+        self.fire_confidence = fire_confidence    # fire/smoke threshold (strict)
+        self.weapon_confidence = weapon_confidence  # weapon threshold (strict)
         self.model = None
         self.fire_model = None
         self.weapon_model = None
@@ -40,7 +62,10 @@ class Detector:
         logger.info("Weapon model loaded from %s — classes: %s", self.weapon_model_path, self.weapon_model.names)
 
     def _weapon_model_has_person(self):
-        return any(v.lower() == "person" for v in self.weapon_model.names.values())
+        # CHANGED: person detection ALWAYS uses the dedicated person model
+        # (yolov8n.pt), because the small weapon model is weak at persons.
+        # The weapon model is used for the "weapon" class only.
+        return False
 
     @staticmethod
     def _iou(a, b):
@@ -78,30 +103,69 @@ class Detector:
         ]
         return persons, weapons
 
+    # COCO classes jo hathiyar nahi hain lekin weapon model inhe aksar hathiyar samajh leta hai
+    BENIGN_COCO = {"cell phone", "remote", "mouse", "toothbrush"}
+
     def _detect_person(self, frame):
-        """Person-only detection using yolov8n fallback model."""
-        results = self.model(frame, conf=self.confidence, imgsz=320, verbose=False)[0]
-        detections = []
+        """Person detection (yolov8n). Saath mein phone/remote jaise 'benign' objects ke boxes
+        bhi yaad rakhta hai, taake weapon model ke false alarms hataye ja sakein."""
+        results = self.model(frame, conf=0.25, imgsz=416, verbose=False)[0]
+        detections, benign = [], []
         for box in results.boxes:
             cls_name = results.names[int(box.cls[0])].lower()
-            if cls_name == "person":
-                conf = float(box.conf[0])
-                bbox = [int(b) for b in box.xyxy[0].tolist()]
+            conf = float(box.conf[0])
+            bbox = [int(b) for b in box.xyxy[0].tolist()]
+            if cls_name == "person" and conf >= self.confidence:
                 detections.append({"class": "person", "confidence": round(conf, 3), "bbox": bbox})
+            elif cls_name in self.BENIGN_COCO:
+                benign.append(bbox)
+        self._benign_boxes = benign
         return detections
+
+    def suppress_benign_weapons(self, detections):
+        """Jo weapon box kisi phone/remote ke upar baitha ho (>=40% overlap), use hata do."""
+        benign = getattr(self, "_benign_boxes", [])
+        if not benign:
+            return detections
+        out = []
+        for d in detections:
+            if d["class"] == "weapon":
+                wb = d["bbox"]
+                wa = max(1, (wb[2] - wb[0]) * (wb[3] - wb[1]))
+                skip = False
+                for bb in benign:
+                    ix1, iy1 = max(wb[0], bb[0]), max(wb[1], bb[1])
+                    ix2, iy2 = min(wb[2], bb[2]), min(wb[3], bb[3])
+                    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+                    if inter / wa >= 0.4:
+                        skip = True
+                        break
+                if skip:
+                    continue
+            out.append(d)
+        return out
 
     def _detect_weapon(self, frame):
         """Weapon-only detection when weapon model has no person class."""
-        results = self.weapon_model(frame, conf=self.confidence, imgsz=640, verbose=False)[0]
         detections = []
-        for box in results.boxes:
-            cls_name = results.names[int(box.cls[0])].lower()
-            if cls_name == "person":
-                continue
-            conf = float(box.conf[0])
-            bbox = [int(b) for b in box.xyxy[0].tolist()]
-            detections.append({"class": "weapon", "confidence": round(conf, 3), "bbox": bbox})
-        return detections
+        # A small picture (Hikvision sub stream 640x360) gains nothing from the bigger size
+        for size in [s for i, s in enumerate(WEAPON_SIZES) if i == 0 or s <= max(frame.shape[:2])]:
+            results = self.weapon_model(frame, conf=self.weapon_confidence, imgsz=size, verbose=False)[0]
+            for box in results.boxes:
+                cls_name = results.names[int(box.cls[0])].lower()
+                if cls_name not in WEAPON_CLASSES:
+                    continue
+                conf = float(box.conf[0])
+                if conf < self.weapon_confidence:
+                    continue
+                bbox = [int(b) for b in box.xyxy[0].tolist()]
+                detections.append({"class": "weapon", "confidence": round(conf, 3), "bbox": bbox, "label": cls_name})
+        # The same weapon seen at both sizes: keep the surer box
+        kept = []
+        for d in sorted(detections, key=lambda d: -d["confidence"]):
+            if all(_overlap(d["bbox"], k["bbox"]) < 0.5 for k in kept):
+                kept.append(d)
+        return kept
 
     def reload_person_model(self, path: str):
         self.model = YOLO(path)
@@ -115,14 +179,19 @@ class Detector:
 
     def _detect_fire(self, frame):
         """Fire/smoke detection — accepts any class from the fire model."""
-        results = self.fire_model(frame, conf=self.confidence, imgsz=640, verbose=False)[0]
+        results = self.fire_model(frame, conf=self.fire_confidence, imgsz=640, verbose=False)[0]
         detections = []
         for box in results.boxes:
             cls_name = results.names[int(box.cls[0])].lower()
             if cls_name not in ("fire", "smoke"):
                 continue
             conf = float(box.conf[0])
+            if conf < self.fire_confidence:
+                continue
             bbox = [int(b) for b in box.xyxy[0].tolist()]
+            share = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]) / (frame.shape[0] * frame.shape[1])
+            if cls_name == "smoke" and share >= HAZE_SHARE and conf < HAZE_CONFIDENCE:
+                continue  # hazy light in the room, not smoke
             detections.append({"class": "fire", "confidence": round(conf, 3), "bbox": bbox, "label": cls_name})
         return detections
 
@@ -146,13 +215,22 @@ class Detector:
             "fire":   (0, 80, 255),
             "weapon": (0, 0, 220),
         }
+        # The live page shows the picture 640 px wide: keep text and lines readable there
+        size = max(1.0, frame.shape[1] / 640)
+        thick = max(2, round(2 * size))
         for det in detections:
             x1, y1, x2, y2 = det["bbox"]
             color = colors.get(det["class"], (255, 255, 255))
             label = f"{det.get('label', det['class'])} {det['confidence']:.2f}"
-            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
-            (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
-            cv2.rectangle(frame, (x1, y1 - th - 10), (x1 + tw + 4, y1), color, -1)
-            cv2.putText(frame, label, (x1 + 2, y1 - 5),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2)
+            if det["class"] == "person":
+                name = det.get("name")
+                label = name.title() if name else "Checking..."
+                if name == "Unknown":
+                    color = (0, 140, 255)  # orange
+            cv2.rectangle(frame, (x1, y1), (x2, y2), color, thick)
+            (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.8 * size, thick)
+            top = max(y1, th + 14)  # keep the label inside the picture
+            cv2.rectangle(frame, (x1, top - th - 14), (x1 + tw + 8, top), color, -1)
+            cv2.putText(frame, label, (x1 + 4, top - 7),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8 * size, (0, 0, 0), thick)
         return frame
