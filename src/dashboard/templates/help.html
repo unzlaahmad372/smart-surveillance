@@ -10,7 +10,7 @@
     <div class="card-title" style="margin-bottom:12px;">Contents</div>
     <nav style="display:flex;flex-direction:column;gap:2px;">
       <a href="#quickstart"  class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🚀 Quick Start</a>
-      <a href="#ip-webcam"   class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📱 IP Webcam</a>
+      <a href="#hikvision"   class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📷 Hikvision Camera</a>
       <a href="#detection"   class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🎯 Detection</a>
       <a href="#faces"       class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">👤 Face Registration</a>
       <a href="#visitor"     class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🚶 Visitor Mode</a>
@@ -18,7 +18,6 @@
       <a href="#roi"         class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📌 ROI Setup</a>
       <a href="#recording"   class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">🎥 Recording</a>
       <a href="#email"       class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📧 Email Alerts</a>
-      <a href="#sms"         class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">💬 SMS Alerts</a>
       <a href="#logging"     class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">📋 Logging</a>
       <a href="#backup"      class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">💾 Backup & Restore</a>
       <a href="#multiuser"   class="nav-item" style="padding:7px 10px;border-radius:var(--radius-sm);">👥 Multi-User</a>
@@ -43,24 +42,15 @@
       </ol>
     </div>
 
-    <div class="card" id="ip-webcam">
-      <div class="section-title" style="margin-bottom:14px;">📱 IP Webcam (Android Phone)</div>
+    <div class="card" id="hikvision">
+      <div class="section-title" style="margin-bottom:14px;">📷 Hikvision Camera</div>
       <ol style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
-        <li class="text-secondary text-sm">Install <strong style="color:var(--text-primary);">IP Webcam</strong> by Pavel Khlebovich from Google Play.</li>
-        <li class="text-secondary text-sm">Open the app → scroll to bottom → tap <strong style="color:var(--text-primary);">Start server</strong>.</li>
-        <li class="text-secondary text-sm">Note the URL shown, e.g. <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">http://192.168.1.5:8080</code></li>
-        <li class="text-secondary text-sm">Ensure phone and PC are on the <strong style="color:var(--text-primary);">same WiFi network</strong>.</li>
-        <li class="text-secondary text-sm">In Settings → Camera Source enter: <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">http://192.168.1.5:8080/video</code></li>
+        <li class="text-secondary text-sm">Connect the camera and this computer to the same network.</li>
+        <li class="text-secondary text-sm">Fill the CAMERA_ lines in the .env file (IP address and password).</li>
+        <li class="text-secondary text-sm">Run <code class="font-mono">python test_rtsp.py</code>. It must say PASS.</li>
+        <li class="text-secondary text-sm">Restart OmniGuard. With Camera Source set to <code class="font-mono">auto</code> it uses the Hikvision camera.</li>
       </ol>
-      <div class="alert-banner info"><span>ℹ</span><span>Test the URL in your browser first — you should see the phone feed before trying it in OmniGuard.</span></div>
-      <details style="margin-top:12px;">
-        <summary style="cursor:pointer;color:var(--accent-cyan);font-size:0.85rem;">Not connecting?</summary>
-        <ul style="padding-left:18px;margin-top:8px;display:flex;flex-direction:column;gap:6px;">
-          <li class="text-secondary text-sm">Try <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">/videofeed</code> instead of <code class="font-mono" style="background:var(--bg-elevated);padding:1px 6px;border-radius:4px;">/video</code></li>
-          <li class="text-secondary text-sm">Temporarily disable Windows Firewall to rule it out.</li>
-          <li class="text-secondary text-sm">Assign a static IP to your phone in router settings.</li>
-        </ul>
-      </details>
+      <div class="alert-banner info"><span>ℹ</span><span>Never type the camera password on the Settings page. A wrong password, tried many times, locks the camera.</span></div>
     </div>
 
     <div class="card" id="detection">
@@ -156,17 +146,6 @@
         <li class="text-secondary text-sm">Click <strong style="color:var(--text-primary);">Save All Settings</strong> then <strong style="color:var(--text-primary);">Send Test Email</strong>.</li>
       </ol>
       <div class="alert-banner warning"><span>⚠</span><span>Use an App Password — never your real Gmail password.</span></div>
-    </div>
-
-    <div class="card" id="sms">
-      <div class="section-title" style="margin-bottom:14px;">💬 SMS Alerts (Twilio)</div>
-      <ol style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
-        <li class="text-secondary text-sm">Sign up at <a href="https://www.twilio.com" target="_blank" style="color:var(--accent-cyan);">twilio.com</a> (free trial available).</li>
-        <li class="text-secondary text-sm">Note your <strong style="color:var(--text-primary);">Account SID</strong> and <strong style="color:var(--text-primary);">Auth Token</strong> from the console.</li>
-        <li class="text-secondary text-sm">Get a Twilio phone number (free trial gives you one).</li>
-        <li class="text-secondary text-sm">Fill in Settings → SMS and click <strong style="color:var(--text-primary);">Send Test SMS</strong>.</li>
-      </ol>
-      <div class="alert-banner warning"><span>⚠</span><span>Free trial can only send to verified numbers. Upgrade to send to any number.</span></div>
     </div>
 
     <div class="card" id="logging">

@@ -48,6 +48,7 @@
       <option value="">All Classes</option>
       <option value="person" {% if filter_class=="person" %}selected{% endif %}>Person</option>
       <option value="fire"   {% if filter_class=="fire"   %}selected{% endif %}>Fire</option>
+      <option value="smoke"  {% if filter_class=="smoke"  %}selected{% endif %}>Smoke</option>
       <option value="weapon" {% if filter_class=="weapon" %}selected{% endif %}>Weapon</option>
     </select>
     <button type="submit" class="btn btn-secondary btn-sm">Filter</button>
@@ -58,6 +59,7 @@
       <thead>
         <tr>
           <th>Severity</th>
+          <th>Camera</th>
           <th>Class</th>
           <th>Threat</th>
           <th>Confidence</th>
@@ -72,6 +74,7 @@
         {% for d in detections %}
         <tr>
           <td><span class="badge badge-{{ d.severity }}">{{ d.severity }}</span></td>
+          <td class="text-secondary">{{ d.camera or '—' }}</td>
           <td style="color:var(--text-primary); font-weight:500;">{{ d.detection_class }}</td>
           <td>{{ d.threat_type | replace('_',' ') if d.threat_type else '—' }}</td>
           <td class="font-mono">{{ "%.0f"|format(d.confidence * 100) }}%</td>

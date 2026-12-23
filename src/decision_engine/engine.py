@@ -6,6 +6,11 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+# ROI coordinates are always stored for a picture of this size and scaled to the
+# real frame, so the same ROI works for the webcam and both Hikvision streams.
+ROI_REF_SIZE = (1280, 720)
+
+
 class DecisionEngine:
     def __init__(self, confidence_threshold=0.5, cooldown_seconds=30,
                  roi_coords=None, visitor_mode=False, visitor_cooldown=120):
@@ -15,18 +20,20 @@ class DecisionEngine:
         self.visitor_mode = visitor_mode
         self.visitor_cooldown = visitor_cooldown
 
-    def is_in_roi(self, bbox):
-        """Check if detection bounding box overlaps the Region of Interest.
+    def is_in_roi(self, bbox, frame_size=ROI_REF_SIZE):
+        """Check if the detection box lies in the Region of Interest.
 
-        Uses intersection-over-detection-area (IoD): triggers if at least 50%
-        of the detection box lies inside the ROI. This is more accurate than
-        a center-point check for large objects partially inside the ROI.
+        The ROI is stored for ROI_REF_SIZE, so the box is first scaled from the
+        real frame size (width, height). Uses intersection-over-detection-area:
+        triggers if at least 50% of the detection box lies inside the ROI.
         """
         if self.roi_coords is None:
             return True
 
         rx1, ry1, rx2, ry2 = self.roi_coords
-        bx1, by1, bx2, by2 = bbox
+        sx = ROI_REF_SIZE[0] / frame_size[0]
+        sy = ROI_REF_SIZE[1] / frame_size[1]
+        bx1, by1, bx2, by2 = bbox[0] * sx, bbox[1] * sy, bbox[2] * sx, bbox[3] * sy
 
         # Intersection rectangle
         ix1, iy1 = max(rx1, bx1), max(ry1, by1)
@@ -40,7 +47,7 @@ class DecisionEngine:
         """Check if detection confidence meets threshold."""
         return confidence >= self.confidence_threshold
 
-    def evaluate(self, detection, face_result=None):
+    def evaluate(self, detection, face_result=None, frame_size=ROI_REF_SIZE):
         """
         Evaluate a detection and decide whether to trigger an alert.
 
@@ -65,14 +72,15 @@ class DecisionEngine:
             return self._result(False, "Low confidence", "none", detection)
 
         # 2. ROI validation
-        if not self.is_in_roi(bbox):
+        if not self.is_in_roi(bbox, frame_size):
             return self._result(False, "Outside ROI", "none", detection)
 
         # 3. Class-specific evaluation
         if det_class == "person":
             return self._evaluate_person(detection, face_result)
         elif det_class == "fire":
-            return self._evaluate_threat(detection, "critical", "Fire detected")
+            return self._evaluate_threat(detection, "critical",
+                                         "Smoke detected" if detection.get("label") == "smoke" else "Fire detected")
         elif det_class == "weapon":
             return self._evaluate_threat(detection, "critical", "Weapon detected")
 

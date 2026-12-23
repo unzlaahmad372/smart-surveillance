@@ -1,16 +1,34 @@
 # OmniGuard Configuration
 camera:
-  source: 0  # Laptop webcam (change to IP Webcam URL later)
+  source: 0  # laptop webcam (owner's choice for now). "auto" = Hikvision if CAMERA_IP is in .env
+  fallback_source: 0  # webcam, used when the main camera is not available
   resolution:
     width: 1280
     height: 720
   fps: 30
 
+# Several cameras at the same time (one dashboard, one alert list, one clock).
+# source: 0 = laptop webcam, phone = Android "IP Webcam" app (PHONE_CAMERA_* in .env),
+#         hikvision = Hikvision RTSP (CAMERA_* in .env). Set enabled: false to leave one out.
+# When this list is empty, the single "camera" block above is used.
+cameras:
+  - name: Laptop
+    source: 0
+    enabled: true
+  - name: Phone
+    source: phone
+    enabled: true
+  - name: Hikvision
+    source: hikvision
+    enabled: false  # switch on when the camera is connected again
+
 detection:
-  model_path: "models/omniguard_yolov8.pt"
-  fire_model_path: "models/fire_detector.pt"
-  weapon_model_path: "models/weapon_detector.pt"
-  confidence_threshold: 0.5
+  model_path: "models/yolov8s.pt"  # person (COCO pretrained)
+  fire_model_path: "models/fire_new.pt"  # retrained 21 Dec 2026 (old: models/fire_smoke.pt)
+  weapon_model_path: "models/weapon_new.pt"  # retrained 21 Dec 2026 (old: models/weaponDetection.pt)
+  confidence_threshold: 0.5   # person
+  fire_confidence: 0.5        # fire_new.pt: 0 false alarms on home pictures at 0.5 (old model needed 0.75)
+  weapon_confidence: 0.75     # strict, to avoid false weapon alarms
   detect_every: 3  # Run inference every N frames (higher = faster stream, less frequent detection)
   classes:
     - person
@@ -43,13 +61,15 @@ decision_engine:
 notifications:
   email:
     enabled: true
+    cooldown_minutes: 5  # at most one email per kind of alert in this time (dashboard shows all)
     smtp_server: "smtp.gmail.com"
     smtp_port: 587
     sender: ""
     recipient: ""
+  whatsapp:
+    enabled: true  # free CallMeBot text message; needs WHATSAPP_PHONE and WHATSAPP_APIKEY in .env
   sms:
-    enabled: true
-    # Twilio credentials in .env file
+    enabled: false  # future work (paid service)
 
 storage:
   database: "data/omniguard.db"

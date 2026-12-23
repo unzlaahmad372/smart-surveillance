@@ -1,6 +1,9 @@
 """OmniGuard: Intelligent Home Security System - Main Entry Point"""
 
 import os
+import faulthandler
+faulthandler.enable()  # crash hone par Python traceback likh de
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")  # torch + tensorflow OpenMP clash guard (Mac)
 os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 os.environ.setdefault("ABSL_MIN_LOG_LEVEL", "3")
@@ -8,15 +11,18 @@ os.environ.setdefault("ABSL_MIN_LOG_LEVEL", "3")
 import warnings
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 warnings.filterwarnings("ignore", message=".*sparse_softmax_cross_entropy.*")
+import re
 import cv2
 import time
 import queue
 import logging
 import threading
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import signal
+import sys
 import yaml
 import uvicorn
 from dotenv import load_dotenv
@@ -35,7 +41,8 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     handlers=[
-        logging.FileHandler("logs/omniguard.log"),
+        # tests set OMNIGUARD_LOG_FILE so their fake alerts never land in the real log
+        logging.FileHandler(os.environ.get("OMNIGUARD_LOG_FILE", "logs/omniguard.log")),
         logging.StreamHandler(),
     ],
 )
@@ -59,11 +66,25 @@ from src.detection.detector import Detector
 from src.face_recognition.recognizer import FaceRecognizer
 from src.decision_engine.engine import DecisionEngine
 from src.decision_engine.event_tracker import EventTracker
+from src.decision_engine.identity import IdentityTracker
 from src.notifications.notifier import NotificationManager
-from src.storage.database import init_db, log_detection, log_alert, get_detection_stats, backup_db, get_setting, set_setting
+from src.storage.database import init_db, get_all_authorized_users, add_authorized_user, log_detection, log_alert, set_alert_sent_via, get_detection_stats, backup_db, get_setting, set_setting
 from src.dashboard.app import app, setup_default_admin, set_instances, update_current_detections, console_log_enabled, apply_log_level
-from src.recording.recorder import Recorder
+from src.recording.recorder import Recorder, RecorderGroup
 from src.decision_engine.arm_scheduler import ArmScheduler
+
+
+def camera_configs(config):
+    """The cameras to use. New style: a "cameras" list; old style: one "camera" block."""
+    cams = [c for c in (config.get("cameras") or []) if c.get("enabled", True)]
+    if not cams:
+        c = config.get("camera", {})
+        cams = [{"name": c.get("name", "Camera"), "source": c.get("source", 0),
+                 "fallback_source": c.get("fallback_source")}]
+    names = [str(c.get("name", "Camera")).strip().lower() for c in cams]
+    if len(set(names)) != len(names):
+        raise SystemExit("config/settings.yaml: every camera needs its own name")
+    return cams
 
 
 def load_config():
@@ -74,37 +95,92 @@ def load_config():
     return {}
 
 
-def save_evidence(frame, detection_class):
+def save_evidence(frame, detection_class, camera_name=""):
     """Save evidence image and return path."""
     timestamp = time.strftime("%Y%m%d_%H%M%S")
-    filename = f"{detection_class}_{timestamp}.jpg"
+    cam = re.sub(r"[^A-Za-z0-9]+", "-", camera_name).strip("-")
+    filename = f"{detection_class}_{timestamp}" + (f"_{cam}" if cam else "") + ".jpg"
     path = Path("evidence") / filename
     cv2.imwrite(str(path), frame)
     return str(path)
 
 
-def surveillance_loop(camera, detector, face_recognizer, engine, notifier, recorder=None, stop_event=None, dedup_windows=None, detect_every=3):
-    """Main surveillance loop.
+class CameraState:
+    """What the system knows about one camera. Every camera has its own person tracking
+    and its own 3-of-5 confirmation; alerts and the event list are shared by all cameras."""
+
+    CONFIRM_WINDOW, CONFIRM_HITS = 5, 3  # fire/weapon must be seen in 3 of the last 5 checks
+
+    def __init__(self, camera):
+        self.camera = camera
+        self.name = getattr(camera, "name", "Camera")
+        self.seq = 0
+        self.last_checked_seq = -10 ** 9
+        self.detections = []
+        self.identities = IdentityTracker()
+        self.history = {"fire": deque(maxlen=self.CONFIRM_WINDOW), "weapon": deque(maxlen=self.CONFIRM_WINDOW)}
+
+    def shown_detections(self):
+        """Boxes to draw, with the person's name as it is known right now."""
+        shown = []
+        for det in self.detections:
+            det = dict(det)
+            if det["class"] == "person":
+                det["name"] = self.identities.label_at(det["bbox"])
+            shown.append(det)
+        return shown
+
+
+def scaled(detections, sx, sy):
+    out = []
+    for det in detections:
+        x1, y1, x2, y2 = det["bbox"]
+        out.append({**det, "bbox": [int(x1 * sx), int(y1 * sy), int(x2 * sx), int(y2 * sy)]})
+    return out
+
+
+def surveillance_loop(cameras, detector, face_recognizer, engine, notifier, recorder=None, stop_event=None, dedup_windows=None, detect_every=3):
+    """Main surveillance loop for one or more cameras.
 
     Architecture:
-      - Detection thread:      reads raw frames, runs 3 YOLO models IN PARALLEL via ThreadPoolExecutor
+      - Detection thread:       takes the newest frame of each camera in turn and runs the
+                                3 YOLO models IN PARALLEL on it (ThreadPoolExecutor)
       - Post-processing thread: face recog + decision engine + DB + notifications (off hot path)
-      - Stream encoder thread: already running inside Camera, serves JPEG at 20fps independently
+      - Each camera's encoder thread draws the latest boxes on every shown frame (smooth video)
     """
-    logger.info("Surveillance loop started (detect_every=%d, imgsz=320).", detect_every)
+    if not isinstance(cameras, (list, tuple)):
+        cameras = [cameras]
+    states = [CameraState(c) for c in cameras]
+    logger.info("Surveillance loop started for %d camera(s): %s (detect_every=%d).",
+                len(states), ", ".join(s.name for s in states), detect_every)
 
-    tracker = EventTracker(dedup_windows)
+    tracker = EventTracker(dedup_windows)  # shared: one person or fire seen by two cameras = one event
     post_queue = queue.Queue(maxsize=20)
-    frame_count = 0
-    last_detections = []
 
     if stop_event is None:
         stop_event = threading.Event()
 
+    def publish():
+        update_current_detections({s.name: s.detections for s in states})
+
+    def recorder_of(st):
+        if recorder is None:
+            return None
+        if hasattr(recorder, "recorders"):  # RecorderGroup: one recorder per camera, same order
+            i = states.index(st)
+            return recorder.recorders[i] if i < len(recorder.recorders) else None
+        return recorder
+
+    for st in states:
+        st.camera.overlay = lambda small, sx, sy, st=st: detector.draw_detections(
+            small, scaled(st.shown_detections(), sx, sy))
+        if recorder_of(st):
+            st.camera.add_listener(recorder_of(st).push_frame)
+
     # ── Shared helper: log + notify after decision ───────────────────────────
-    def _process_det(frame, det, face_result, h, w):
+    def _process_det(st, frame, det, face_result, h, w):
         tracker.cleanup_expired()
-        decision = engine.evaluate(det, face_result)
+        decision = engine.evaluate(det, face_result, frame_size=(w, h))
         person_name = face_result["name"] if face_result else None
         is_auth = face_result["authorized"] if face_result else False
         severity = decision["threat_level"]
@@ -115,13 +191,13 @@ def surveillance_loop(camera, detector, face_recognizer, engine, notifier, recor
             tracker.update_event(det["class"], det["confidence"], person_name)
             return
 
-        logger.info("Processing detection: class=%s severity=%s", det["class"], severity)
+        logger.info("Processing detection: camera=%s class=%s severity=%s", st.name, det["class"], severity)
 
         evidence_path = None
         if is_auth:
             action_taken = "authorized_access"
         elif severity in ("high", "critical"):
-            evidence_path = save_evidence(frame, det["class"])
+            evidence_path = save_evidence(frame, det["class"], st.name if len(states) > 1 else "")
             action_taken = "alert_triggered"
         else:
             action_taken = "logged"
@@ -133,99 +209,129 @@ def surveillance_loop(camera, detector, face_recognizer, engine, notifier, recor
         )
 
         det_id = log_detection(
-            detection_class=det["class"],
+            detection_class=det.get("label", det["class"]),  # fire model: "fire" or "smoke"
             confidence=det["confidence"],
             severity=severity if severity != "none" else "info",
             threat_type=threat_type,
             is_authorized=is_auth,
             person_name=person_name,
-            in_roi=engine.is_in_roi(det["bbox"]),
+            in_roi=engine.is_in_roi(det["bbox"], (w, h)),
             bbox=det["bbox"],
             frame_size=(w, h),
             evidence_path=evidence_path,
             action_taken=action_taken,
+            camera=st.name,
         )
         tracker.start_event(det["class"], det_id, det["confidence"], person_name, evidence_path)
 
-        if recorder and severity in ("high", "critical") and not is_auth:
-            recorder.trigger_event(det_id)
+        rec = recorder_of(st)
+        if rec and severity in ("high", "critical") and not is_auth:
+            rec.trigger_event(det_id)
 
         if severity in ("high", "critical") and not is_auth:
-            subject = f"{severity.upper()}: {decision['reason']}"
+            reason = f"{decision['reason']} ({st.name} camera)"
+            subject = f"{severity.upper()}: {reason}"
             body = (
-                f"Threat Type: {threat_type}\nDetection: {det['class']}\n"
+                f"Camera: {st.name}\nThreat Type: {threat_type}\nDetection: {det.get('label', det['class'])}\n"
                 f"Confidence: {det['confidence']:.2f}\nSeverity: {severity}\n"
                 f"Time: {time.strftime('%Y-%m-%d %H:%M:%S')}\nReason: {decision['reason']}"
             )
-            sent_via = notifier.notify(subject, body, evidence_path)
-            if sent_via:
-                log_alert(det_id, det["class"], severity, decision["reason"], ",".join(sent_via))
-            logger.warning("ALERT [%s] %s: %s", severity.upper(), threat_type, decision["reason"])
+            # The alert is always stored for the dashboard; email is added once it is sent
+            alert_id = log_alert(det_id, det.get("label", det["class"]), severity, reason, "dashboard")
+            notifier.notify_async(
+                subject, body, evidence_path,
+                on_sent=lambda sent: set_alert_sent_via(alert_id, ",".join(["dashboard", *sent])),
+                kind=det.get("label", det["class"]),
+            )
+            logger.warning("ALERT [%s] %s: %s", severity.upper(), threat_type, reason)
             if console_log_enabled():
-                print(f"{COLORS['alert']}[ALERT] {severity.upper()} — {threat_type}: {decision['reason']}{COLORS['reset']}", flush=True)
+                print(f"{COLORS['alert']}[ALERT] {severity.upper()} — {threat_type}: {reason}{COLORS['reset']}", flush=True)
 
     # ── Post-processing thread (weapon/fire: immediate; person: async face recog) ──
-    def post_processing_worker(face_pool):
+    face_recog_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="face")
+    # Face recognition is slower than detection. Without a limit the waiting frames
+    # pile up in memory and alerts come late; a skipped person is checked again
+    # in the next detection cycle.
+    face_slots = threading.BoundedSemaphore(4)
+
+    def _face_job(st, frame, det, people, h, w):
+        try:
+            face = st.identities.update(det["bbox"], face_recognizer.identify(frame, bbox=det["bbox"], people=people))
+            if face is not None:  # None = not sure yet, wait for the next checks
+                _process_det(st, frame, det, face, h, w)
+        except Exception:
+            logger.exception("Face processing failed")
+        finally:
+            face_slots.release()
+
+    def post_processing_worker():
         while not stop_event.is_set():
             try:
-                frame, detections, h, w = post_queue.get(timeout=1)
+                st, frame, detections, h, w = post_queue.get(timeout=1)
             except queue.Empty:
                 continue
 
+            seen = {d["class"] for d in detections}
+            for cls in st.history:
+                st.history[cls].append(cls in seen)
+
+            people = [d["bbox"] for d in detections if d["class"] == "person"]
             for det in detections:
+                if det["class"] in st.history and sum(st.history[det["class"]]) < st.CONFIRM_HITS:
+                    continue  # not confirmed yet
                 if det["class"] == "person":
-                    _frame, _det, _h, _w = frame, det, h, w
-                    face_pool.submit(
-                        lambda f=_frame, d=_det, hh=_h, ww=_w: _process_det(
-                            f, d, face_recognizer.identify(f, bbox=d["bbox"]), hh, ww
-                        )
-                    )
+                    if face_slots.acquire(blocking=False):
+                        face_recog_pool.submit(_face_job, st, frame, det, people, h, w)
                 else:
-                    _process_det(frame, det, None, h, w)
+                    _process_det(st, frame, det, None, h, w)
 
-    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="face") as face_recog_pool, \
-         ThreadPoolExecutor(max_workers=3, thread_name_prefix="yolo") as pool:
-        threading.Thread(target=post_processing_worker, args=(face_recog_pool,), daemon=True, name="post-proc").start()
+    threading.Thread(target=post_processing_worker, daemon=True, name="post-proc").start()
+
+    def detect(pool, frame):
+        if detector._weapon_model_has_person():
+            f_pw, f_fire = pool.submit(detector._detect_person_and_weapon, frame), pool.submit(detector._detect_fire, frame)
+            persons, weapons = f_pw.result()
+            return persons + f_fire.result() + weapons
+        f_person = pool.submit(detector._detect_person, frame)
+        f_fire = pool.submit(detector._detect_fire, frame)
+        f_weapon = pool.submit(detector._detect_weapon, frame)
+        return detector.suppress_benign_weapons(f_person.result() + f_fire.result() + f_weapon.result())
+
+    with face_recog_pool, ThreadPoolExecutor(max_workers=3, thread_name_prefix="yolo") as pool:
         while not stop_event.is_set():
-            frame = camera.read_frame()
-            if frame is None:
-                time.sleep(0.01)
-                continue
-
-            h, w = frame.shape[:2]
-            frame_count += 1
-
-            if frame_count % detect_every == 0:
-                try:
-                    f_pw     = pool.submit(detector._detect_person_and_weapon, frame) if detector._weapon_model_has_person() else None
-                    f_person = pool.submit(detector._detect_person, frame) if not detector._weapon_model_has_person() else None
-                    f_fire   = pool.submit(detector._detect_fire,   frame)
-                    f_weapon = pool.submit(detector._detect_weapon, frame) if not detector._weapon_model_has_person() else None
-                except RuntimeError:
+            checked = False
+            for st in states:  # each camera in turn, so a busy camera cannot block the others
+                if stop_event.is_set():
                     break
-                if f_pw:
-                    persons, weapons = f_pw.result()
-                    detections = persons + f_fire.result() + weapons
-                else:
-                    detections = f_person.result() + f_fire.result() + f_weapon.result()
-                last_detections = detections
+                seq, frame = st.camera.wait_new_frame(st.seq, timeout=0 if len(states) > 1 else 1.0)
+                if frame is None:
+                    if not st.camera.connected and st.detections:
+                        st.detections = []  # camera offline: nothing is being seen
+                        publish()
+                    continue
+                st.seq = seq
+                if seq - st.last_checked_seq < detect_every:
+                    continue  # analyse at most every Nth frame of a camera
+                st.last_checked_seq = seq
+                h, w = frame.shape[:2]
+                try:
+                    detections = detect(pool, frame)
+                except RuntimeError:
+                    return
+                checked = True
+                st.detections = detections
+                publish()
 
                 if console_log_enabled():
                     for det in detections:
-                        print(f"{COLORS.get(det['class'], '')}[{det['class'].upper()}]{COLORS['reset']} conf={det['confidence']:.2f}", flush=True)
+                        print(f"{COLORS.get(det['class'], '')}[{st.name}] [{det['class'].upper()}]{COLORS['reset']} conf={det['confidence']:.2f}", flush=True)
 
                 try:
-                    post_queue.put_nowait((frame.copy(), detections, h, w))
+                    post_queue.put_nowait((st, frame, detections, h, w))
                 except queue.Full:
                     pass
-            else:
-                detections = last_detections
-
-            annotated = detector.draw_detections(frame, detections)
-            camera.set_annotated_frame(annotated)
-            update_current_detections(detections)
-            if recorder:
-                recorder.push_frame(annotated)
+            if not checked and len(states) > 1:
+                stop_event.wait(0.01)
 
 
 def generate_self_signed_cert(cert_path, key_path):
@@ -315,13 +421,19 @@ def main():
             backup_dir=backup_cfg.get("backup_dir", "data/backups"),
         )
 
-    # Initialize camera (laptop webcam)
-    camera = Camera(
-        source=cam_cfg.get("source", 0),
-        width=cam_cfg.get("resolution", {}).get("width", 1280),
-        height=cam_cfg.get("resolution", {}).get("height", 720),
-    )
-    camera.start()
+    # Initialize cameras (laptop webcam, Android phone, Hikvision RTSP: see config/settings.yaml)
+    cameras = []
+    for c in camera_configs(config):
+        cam = Camera(
+            source=c.get("source", 0),
+            width=cam_cfg.get("resolution", {}).get("width", 1280),
+            height=cam_cfg.get("resolution", {}).get("height", 720),
+            fallback=c.get("fallback_source"),
+            name=str(c.get("name", "Camera")),
+        )
+        cam.start()  # never raises: a missing camera is retried in the background
+        cameras.append(cam)
+    camera = cameras[0]
 
     # Initialize YOLOv8 detector
     detector = Detector(
@@ -329,6 +441,8 @@ def main():
         fire_model_path=det_cfg.get("fire_model_path", "models/fire_detector.pt"),
         weapon_model_path=det_cfg.get("weapon_model_path", "models/weapon_detector.pt"),
         confidence=det_cfg.get("confidence_threshold", 0.5),
+        fire_confidence=det_cfg.get("fire_confidence", 0.75),
+        weapon_confidence=det_cfg.get("weapon_confidence", 0.75),
     )
     detector.load_model()
 
@@ -338,7 +452,14 @@ def main():
         tolerance=config.get("face_recognition", {}).get("tolerance", 0.6),
     )
     face_recognizer.load_known_faces()
+    # Everybody who can be recognised must be visible (and removable) on the Users page
+    listed = {u["name"].lower() for u in get_all_authorized_users()}
+    for name in face_recognizer.usable_photos():
+        if name.lower() not in listed:
+            add_authorized_user(name, b"", str(Path("data/faces") / name))
 
+    from deepface import DeepFace
+    DeepFace.build_model(os.environ.get("OMNIGUARD_FACE_MODEL", "Facenet512"))
     # Initialize decision engine
     roi_coords = None
     if roi_cfg.get("enabled"):
@@ -355,7 +476,7 @@ def main():
     )
 
     # Initialize notifications
-    notifier = NotificationManager()
+    notifier = NotificationManager(config.get("notifications"))
 
     # Sync runtime settings from DB (persisted from previous session)
     if get_setting("visitor_mode", "off") == "on":
@@ -368,9 +489,7 @@ def main():
     _notif_map = {
         "smtp_username": "SMTP_USERNAME", "smtp_password": "SMTP_PASSWORD",
         "email_recipient": "EMAIL_RECIPIENT", "smtp_server": "SMTP_SERVER",
-        "smtp_port": "SMTP_PORT", "twilio_sid": "TWILIO_ACCOUNT_SID",
-        "twilio_token": "TWILIO_AUTH_TOKEN", "twilio_from": "TWILIO_PHONE_FROM",
-        "twilio_to": "TWILIO_PHONE_TO",
+        "smtp_port": "SMTP_PORT",
     }
     for db_key, env_key in _notif_map.items():
         val = get_setting(db_key)
@@ -383,7 +502,7 @@ def main():
         size = path.stat().st_size if path.exists() else 0
         log_recording(path.name, str(path), mode, detection_id, size)
 
-    recorder = Recorder(
+    recorder = RecorderGroup([Recorder(
         recordings_dir=rec_cfg.get("recordings_dir", "data/recordings"),
         mode=get_setting("recording_mode", rec_cfg.get("mode", "off")),
         segment_minutes=rec_cfg.get("segment_minutes", 60),
@@ -391,22 +510,29 @@ def main():
         pre_event_seconds=rec_cfg.get("pre_event_seconds", 10),
         post_event_seconds=rec_cfg.get("post_event_seconds", 20),
         on_segment_saved=_on_segment_saved,
-    )
+        name=cam.name if len(cameras) > 1 else "",
+    ) for cam in cameras])
     recorder.start()
 
     stop_event = threading.Event()
     # Mutable container so both _shutdown_all and _watchdog always reference
     # the current live thread, even after a watchdog restart.
     _thread_ref = [None]
+    _stopped = threading.Event()
+    _uvicorn_server: list = []  # mutable container so the handlers can reference it
 
     def _shutdown_all():
-        """Stop all subsystems in order."""
+        """Stop all subsystems in order (safe to call more than once)."""
+        if _stopped.is_set():
+            return
+        _stopped.set()
         logger.info("Shutting down OmniGuard...")
         stop_event.set()
         arm_scheduler.stop()
         recorder.stop()
         face_recognizer.shutdown()
-        camera.stop()
+        for cam in cameras:
+            cam.stop()
         if _thread_ref[0]:
             _thread_ref[0].join(timeout=5)
         for _f in Path("data").glob("temp_face*.jpg"):
@@ -415,15 +541,22 @@ def main():
         STOP_FILE.unlink(missing_ok=True)
         logger.info("OmniGuard stopped cleanly.")
 
+    def _shutdown_and_exit():
+        """Shutdown button on the dashboard: stop everything, then the web server too."""
+        _shutdown_all()
+        if _uvicorn_server:
+            _uvicorn_server[0].should_exit = True
+
     # Pass instances to dashboard
     arm_scheduler = ArmScheduler(engine, set_setting, get_setting)
     arm_scheduler.start()
-    set_instances(camera, detector, engine, face_recognizer, recorder, arm_scheduler, shutdown_callback=_shutdown_all)
+    set_instances(camera, detector, engine, face_recognizer, recorder, arm_scheduler,
+                  cameras=cameras, shutdown_callback=_shutdown_and_exit)
 
     def _start_surveillance_thread():
         t = threading.Thread(
             target=surveillance_loop,
-            args=(camera, detector, face_recognizer, engine, notifier),
+            args=(cameras, detector, face_recognizer, engine, notifier),
             kwargs={
                 "recorder": recorder,
                 "stop_event": stop_event,
@@ -463,15 +596,13 @@ def main():
         _shutdown_all()
 
     # OS signal handler (SIGINT / SIGTERM — e.g. kill, systemd stop)
-    _uvicorn_server: list = []  # mutable container so signal handler can reference it
-
     def _signal_handler(sig, frame):
         logger.info("Signal %s received — initiating graceful shutdown.", sig)
         _shutdown_all()
         if _uvicorn_server:
             _uvicorn_server[0].should_exit = True
 
-    signal.signal(signal.SIGINT,  _signal_handler)
+    signal.signal(signal.SIGINT, _signal_handler)
     signal.signal(signal.SIGTERM, _signal_handler)
 
     # Start FastAPI dashboard
@@ -488,7 +619,6 @@ def main():
         generate_self_signed_cert(cert_file, key_file)
 
     logger.info("Dashboard starting at %s://%s:%d", "https" if ssl_enabled else "http", host, port)
-
     server = uvicorn.Server(uvicorn.Config(
         app, host=host, port=port, log_level="info",
         ssl_certfile=str(cert_file) if ssl_enabled else None,
@@ -587,7 +717,7 @@ def cmd_status():
 
 
 if __name__ == "__main__":
-    import sys, ctypes
+    import sys
     cmd = sys.argv[1] if len(sys.argv) > 1 else "start"
     if cmd == "start":
         cmd_start()

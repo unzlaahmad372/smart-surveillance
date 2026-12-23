@@ -73,11 +73,15 @@ def _decrypt(value: str) -> str:
 def get_connection():
     """Return the thread-local SQLite connection, creating it if needed."""
     conn = getattr(_local, "conn", None)
+    if conn is not None and getattr(_local, "path", None) != str(DB_PATH):
+        _close_thread_connection()  # DB_PATH was changed (tests, restore): reopen
+        conn = None
     if conn is None:
         DB_PATH.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
         conn.row_factory = sqlite3.Row
         _local.conn = conn
+        _local.path = str(DB_PATH)
     return conn
 
 
@@ -165,6 +169,9 @@ def init_db():
             FOREIGN KEY (detection_id) REFERENCES detections(id)
         );
     """)
+    # Added for several cameras (21 Dec 2026): older databases get the column here
+    if "camera" not in [r[1] for r in conn.execute("PRAGMA table_info(detections)")]:
+        conn.execute("ALTER TABLE detections ADD COLUMN camera TEXT")
     conn.commit()
 
 
@@ -231,7 +238,7 @@ def log_detection(detection_class: str, confidence: float, severity: str = "info
                   threat_type: str = None, is_authorized: bool = False,
                   person_name: str = None, in_roi: bool = True,
                   bbox: list = None, frame_size: tuple = None,
-                  evidence_path: str = None, action_taken: str = None):
+                  evidence_path: str = None, action_taken: str = None, camera: str = None):
     conn = get_connection()
     event_id = str(uuid.uuid4())
     bx1, by1, bx2, by2 = bbox if bbox else (None, None, None, None)
@@ -241,12 +248,12 @@ def log_detection(detection_class: str, confidence: float, severity: str = "info
            (event_id, detection_class, confidence, max_confidence, severity, threat_type,
             is_authorized, person_name, in_roi,
             bbox_x1, bbox_y1, bbox_x2, bbox_y2, frame_width, frame_height,
-            evidence_path, action_taken)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            evidence_path, action_taken, camera)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (event_id, detection_class, confidence, confidence, severity, threat_type,
          int(is_authorized), person_name, int(in_roi),
          bx1, by1, bx2, by2, fw, fh,
-         evidence_path, action_taken),
+         evidence_path, action_taken, camera),
     )
     detection_id = cursor.lastrowid
     conn.commit()
@@ -347,10 +354,17 @@ def delete_all_alerts():
 
 def log_alert(detection_id: int, alert_type: str, severity: str, message: str, sent_via: str):
     conn = get_connection()
-    conn.execute(
+    cur = conn.execute(
         "INSERT INTO alerts (detection_id, alert_type, severity, message, sent_via) VALUES (?, ?, ?, ?, ?)",
         (detection_id, alert_type, severity, message, sent_via),
     )
+    conn.commit()
+    return cur.lastrowid
+
+
+def set_alert_sent_via(alert_id: int, sent_via: str):
+    conn = get_connection()
+    conn.execute("UPDATE alerts SET sent_via = ? WHERE id = ?", (sent_via, alert_id))
     conn.commit()
 
 

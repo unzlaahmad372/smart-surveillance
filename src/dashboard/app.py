@@ -1,12 +1,15 @@
 """FastAPI Dashboard for OmniGuard - Web interface."""
 
 import os
+import re
 import time
 import logging
+import threading
 from typing import List
 from pathlib import Path
 from fastapi import FastAPI, Request, Form, HTTPException, UploadFile, File
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse, FileResponse, JSONResponse
+from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -15,6 +18,11 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 import bcrypt
+
+from src.camera.hikvision import mask_url
+from src.decision_engine.engine import ROI_REF_SIZE
+
+logger = logging.getLogger(__name__)
 
 SESSION_TIMEOUT = 30 * 60  # 30 minutes
 
@@ -67,12 +75,13 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 
 # Will be set from main.py
-camera_instance = None
+camera_instance = None   # the first camera (user photo capture, ROI editor, camera setting)
+cameras_instance = []    # all cameras
 detector_instance = None
 decision_engine_instance = None
 face_recognizer_instance = None
 recorder_instance = None
-current_frame_detections = []  # updated each frame by surveillance loop
+current_frame_detections = {}  # {camera name: detections}, updated by the surveillance loop
 arm_scheduler_instance = None
 _shutdown_callback = None  # set from main.py to trigger graceful shutdown
 
@@ -86,8 +95,11 @@ def apply_log_level(level_str: str):
     logging.getLogger().handlers[1].setLevel(level)  # StreamHandler is index 1
 
 
-def set_instances(camera, detector, engine, face_recognizer=None, recorder=None, arm_scheduler=None, shutdown_callback=None):
-    global camera_instance, detector_instance, decision_engine_instance, face_recognizer_instance, recorder_instance, arm_scheduler_instance, _shutdown_callback
+def set_instances(camera, detector, engine, face_recognizer=None, recorder=None, arm_scheduler=None,
+                  cameras=None, shutdown_callback=None):
+    global cameras_instance, _shutdown_callback
+    cameras_instance = list(cameras) if cameras else ([camera] if camera else [])
+    global camera_instance, detector_instance, decision_engine_instance, face_recognizer_instance, recorder_instance, arm_scheduler_instance
     camera_instance = camera
     detector_instance = detector
     decision_engine_instance = engine
@@ -97,9 +109,10 @@ def set_instances(camera, detector, engine, face_recognizer=None, recorder=None,
     _shutdown_callback = shutdown_callback
 
 
-def update_current_detections(detections: list):
+def update_current_detections(detections):
+    """{camera name: detections}; a plain list means one camera."""
     global current_frame_detections
-    current_frame_detections = detections
+    current_frame_detections = detections if isinstance(detections, dict) else {"Camera": detections}
 
 
 # --- Auth Helpers ---
@@ -131,7 +144,7 @@ async def index(request: Request):
         return RedirectResponse(url="/login", status_code=302)
     stats = get_detection_stats()
     recent = get_detections(limit=5)
-    camera_ok = camera_instance is not None and camera_instance.connected
+    camera_ok = any(c.connected for c in cameras_instance)
     visitor_mode = get_setting("visitor_mode", "off")
     return templates.TemplateResponse("index.html", {
         "request": request,
@@ -185,16 +198,17 @@ async def serve_evidence(filename: str, request: Request):
 @app.get("/live", response_class=HTMLResponse)
 async def live_page(request: Request):
     require_login(request)
-    return templates.TemplateResponse("live.html", {"request": request})
+    return templates.TemplateResponse("live.html", {"request": request,
+                                                    "cameras": [c.name for c in cameras_instance]})
 
 
 @app.get("/video_feed")
-async def video_feed(request: Request):
+async def video_feed(request: Request, cam: int = 0):
     require_login(request)
-    if camera_instance is None:
+    if not 0 <= cam < len(cameras_instance):
         raise HTTPException(status_code=503, detail="Camera not available")
     return StreamingResponse(
-        camera_instance.generate_frames_async(),
+        cameras_instance[cam].generate_frames_async(),
         media_type="multipart/x-mixed-replace; boundary=frame",
     )
 
@@ -272,13 +286,16 @@ async def users_page(request: Request):
     users = get_all_authorized_users()
     project_root = Path(__file__).resolve().parent.parent.parent
     users_with_count = []
+    usable = face_recognizer_instance.usable_photos() if face_recognizer_instance else {}
+    usable = {k.lower(): v for k, v in usable.items()}
     seen_names = set()
     for u in users:
         user_dict = dict(u)
         name = user_dict["name"].strip()
-        if name in seen_names:
+        if name.lower() in seen_names:
             continue
-        seen_names.add(name)
+        seen_names.add(name.lower())
+        user_dict["usable"] = usable.get(name.lower(), 0)
         user_dict["name"] = name
         face_dir = project_root / "data" / "faces" / name
         try:
@@ -289,91 +306,146 @@ async def users_page(request: Request):
         except OSError:
             user_dict["photo_count"] = 0
         users_with_count.append(user_dict)
-    return templates.TemplateResponse("users.html", {"request": request, "users": users_with_count})
+    return templates.TemplateResponse("users.html", {"request": request, "users": users_with_count,
+                                                     "message": request.session.pop("users_message", None)})
 
 
-ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
-ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_PHOTO_BYTES = 15 * 1024 * 1024
 
 
-def _validate_image(photo: UploadFile) -> bool:
-    ext = Path(photo.filename).suffix.lower()
-    return photo.content_type in ALLOWED_IMAGE_TYPES and ext in ALLOWED_IMAGE_EXTS
+def person_folder(name: str):
+    """Return (clean name, photo folder). Rejects names that could leave data/faces."""
+    name = name.strip()
+    if not re.fullmatch(r"[\w][\w .'-]{0,59}", name):
+        raise HTTPException(status_code=400, detail="Use only letters, numbers and spaces in the name")
+    return name, Path(__file__).resolve().parent.parent.parent / "data" / "faces" / name
+
+
+async def save_photos(faces_dir: Path, photos: List[UploadFile]):
+    """Save photos only if every file really is a JPG or PNG picture."""
+    import cv2
+    import numpy as np
+    checked = []
+    for photo in photos:
+        data = await photo.read(MAX_PHOTO_BYTES + 1)
+        filename = Path(photo.filename or "").name  # strip any directory components
+        is_picture = (
+            Path(filename).suffix.lower() in (".jpg", ".jpeg", ".png")
+            and 0 < len(data) <= MAX_PHOTO_BYTES
+            and cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR) is not None
+        )
+        if not is_picture:
+            raise HTTPException(status_code=400, detail=f"{filename or 'File'} is not a JPG or PNG photo (max 15 MB)")
+        checked.append((filename, data))
+    faces_dir.mkdir(parents=True, exist_ok=True)
+    for filename, data in checked:
+        target = faces_dir / filename
+        if target.exists():  # phones reuse file names: keep both photos
+            target = faces_dir / f"{int(time.time() * 1000)}_{filename}"
+        target.write_bytes(data)
+
+
+async def finish_user(request: Request, name: str, faces_dir: Path, new_photos: int, note: str = ""):
+    """List the person, reload the faces, and tell the user how many photos are usable."""
+    if not any(u["name"].lower() == name.lower() for u in get_all_authorized_users()):
+        add_authorized_user(name, b"", str(faces_dir))
+    usable, wrong = 0, []
+    if face_recognizer_instance:
+        await run_in_threadpool(face_recognizer_instance.load_known_faces)
+        counts = {k.lower(): v for k, v in face_recognizer_instance.usable_photos().items()}
+        usable = counts.get(name.lower(), 0)
+        wrong = next((v for k, v in face_recognizer_instance.ignored.items() if k.lower() == name.lower()), [])
+    request.session["users_message"] = (
+        f"{name}: {new_photos} new photo(s) saved. Face found in {usable} photo(s) in total."
+        + (f" {note}" if note else "")
+        + (f" {len(wrong)} photo(s) in this folder show another registered person ({', '.join(sorted({o for _, o in wrong}))}) and are not used." if wrong else "")
+        + ("" if usable >= 5 else " Add more clear photos: 5 to 10 are best."))
+    return RedirectResponse(url="/users", status_code=302)
 
 
 @app.post("/users/add")
 async def add_user(request: Request, name: str = Form(...), photos: List[UploadFile] = File(...)):
     require_login(request)
-    name = name.strip()
-    # Sanitize name: allow only alphanumeric, spaces, hyphens, underscores
-    import re
-    if not re.match(r'^[\w\s\-]+$', name) or '..' in name or '/' in name or '\\' in name:
-        raise HTTPException(status_code=400, detail="Invalid name — only letters, numbers, spaces, hyphens and underscores are allowed.")
-    for photo in photos:
-        if not _validate_image(photo):
-            raise HTTPException(status_code=400, detail=f"Invalid file '{photo.filename}' — only JPEG/PNG/WebP images allowed.")
-    project_root = Path(__file__).resolve().parent.parent.parent
-    faces_dir = project_root / "data" / "faces" / name
-    faces_dir.mkdir(parents=True, exist_ok=True)
-    for photo in photos:
-        file_path = faces_dir / Path(photo.filename).name
-        file_path.write_bytes(await photo.read())
-    add_authorized_user(name, b"", str(faces_dir))
-    if face_recognizer_instance:
-        face_recognizer_instance.load_known_faces()
-    return RedirectResponse(url="/users", status_code=302)
+    name, faces_dir = person_folder(name)
+
+    await save_photos(faces_dir, photos)
+    return await finish_user(request, name, faces_dir, len(photos))
 
 
 @app.post("/users/add_photo/{name}")
 async def add_photo_to_user(request: Request, name: str, photos: List[UploadFile] = File(...)):
     require_login(request)
-    name = name.strip()
-    for photo in photos:
-        if not _validate_image(photo):
-            raise HTTPException(status_code=400, detail=f"Invalid file '{photo.filename}' — only JPEG/PNG/WebP images allowed.")
-    project_root = Path(__file__).resolve().parent.parent.parent
-    faces_dir = project_root / "data" / "faces" / name
-    faces_dir.mkdir(parents=True, exist_ok=True)
-    for photo in photos:
-        file_path = faces_dir / Path(photo.filename).name
-        file_path.write_bytes(await photo.read())
-    if face_recognizer_instance:
-        face_recognizer_instance.load_known_faces()
-    return RedirectResponse(url="/users", status_code=302)
+    name, faces_dir = person_folder(name)
+
+    await save_photos(faces_dir, photos)
+    return await finish_user(request, name, faces_dir, len(photos))
+
+
+CAPTURE_PHOTOS = 5
+_capture_lock = threading.Lock()
 
 
 @app.post("/users/capture")
 async def capture_user(request: Request, name: str = Form(...)):
+    """Take several photos in about 4 seconds and keep only those that show this one person."""
     require_login(request)
-    name = name.strip()
-    if camera_instance is None:
+    name, faces_dir = person_folder(name)
+    if camera_instance is None or face_recognizer_instance is None:
         raise HTTPException(status_code=503, detail="Camera not available")
 
-    import cv2
-    import time
+    def _capture():
+        import cv2
+        problems = []
+        saved, seq = 0, camera_instance.wait_new_frame(0, timeout=0)[0]
+        for _ in range(CAPTURE_PHOTOS):
+            seq, frame = camera_instance.wait_new_frame(seq, timeout=2)
+            if frame is None:
+                problem = "the camera gave no picture"
+            else:
+                problem = face_recognizer_instance.check_new_photo(frame, name)
+            if problem:
+                problems.append(problem)
+            else:
+                faces_dir.mkdir(parents=True, exist_ok=True)
+                cv2.imwrite(str(faces_dir / f"{name}_{int(time.time() * 1000)}.jpg"), frame)
+                saved += 1
+            time.sleep(0.6)
+        return saved, problems
 
-    frame = camera_instance.read_frame()
-    if frame is None:
-        raise HTTPException(status_code=500, detail="Failed to capture frame")
-
-    project_root = Path(__file__).resolve().parent.parent.parent
-    faces_dir = project_root / "data" / "faces" / name
-    faces_dir.mkdir(parents=True, exist_ok=True)
-
-    filename = f"{name}_{int(time.time())}.jpg"
-    file_path = faces_dir / filename
-    cv2.imwrite(str(file_path), frame)
-
-    add_authorized_user(name, b"", str(file_path))
-    if face_recognizer_instance:
-        face_recognizer_instance.load_known_faces()
-    return RedirectResponse(url="/users", status_code=302)
+    if not _capture_lock.acquire(blocking=False):
+        request.session["users_message"] = "Photos are already being taken. Please wait, then press Capture once."
+        return RedirectResponse(url="/users", status_code=302)
+    try:
+        saved, problems = await run_in_threadpool(_capture)
+    finally:
+        _capture_lock.release()
+    why = f"{len(problems)} photo(s) not saved: {'; '.join(sorted(set(problems)))}." if problems else ""
+    if not saved:
+        request.session["users_message"] = f"{why} Only {name} must be in front of the camera, in good light."
+        return RedirectResponse(url="/users", status_code=302)
+    return await finish_user(request, name, faces_dir, saved, why)
 
 
 @app.post("/users/delete/{user_id}")
 async def remove_user(request: Request, user_id: int):
+    """Remove a person. The photos are moved out of data/faces (not deleted), so the
+    person is really no longer recognised."""
     require_login(request)
-    delete_authorized_user(user_id)
+    users = get_all_authorized_users()
+    name = next((u["name"] for u in users if u["id"] == user_id), None)
+    if name is None:
+        return RedirectResponse(url="/users", status_code=302)
+    for u in users:
+        if u["name"].strip().lower() == name.strip().lower():
+            delete_authorized_user(u["id"])
+    _, faces_dir = person_folder(name)
+    if faces_dir.is_dir():
+        removed = faces_dir.parent.parent / "removed_faces"
+        removed.mkdir(exist_ok=True)
+        faces_dir.rename(removed / f"{faces_dir.name}_{int(time.time())}")
+    if face_recognizer_instance:
+        await run_in_threadpool(face_recognizer_instance.load_known_faces)
+    request.session["users_message"] = f"{name} was removed and is no longer recognised."
     return RedirectResponse(url="/users", status_code=302)
 
 
@@ -419,17 +491,12 @@ async def settings_page(request: Request):
         "weapon_model_classes": weapon_model_classes,
         "person_model_classes": person_model_classes,
         # Email
-        "smtp_username": get_setting("smtp_username", ""),
-        "smtp_password": get_setting("smtp_password", ""),
-        "email_recipient": get_setting("email_recipient", ""),
+        "smtp_username": os.getenv("SMTP_USERNAME", ""),
+        "smtp_password_set": bool(os.getenv("SMTP_PASSWORD")),
+        "email_recipient": os.getenv("EMAIL_RECIPIENT", ""),
         "smtp_server": get_setting("smtp_server", "smtp.gmail.com"),
         "smtp_port": get_setting("smtp_port", "587"),
-        # SMS
-        "twilio_sid": get_setting("twilio_sid", ""),
-        "twilio_token": get_setting("twilio_token", ""),
-        "twilio_from": get_setting("twilio_from", ""),
-        "twilio_to": get_setting("twilio_to", ""),
-        "camera_source": get_setting("camera_source", str(camera_instance.source if camera_instance else 0)),
+        "camera_source": mask_url(camera_instance.source) if camera_instance else "auto",
         "console_log": get_setting("console_log", "on"),
         "log_level": get_setting("log_level", "INFO"),
         "schedule_enabled":              get_setting("schedule_enabled", "off"),
@@ -450,11 +517,7 @@ async def update_settings(request: Request,
                           smtp_password: str = Form(""),
                           email_recipient: str = Form(""),
                           smtp_server: str = Form("smtp.gmail.com"),
-                          smtp_port: str = Form("587"),
-                          twilio_sid: str = Form(""),
-                          twilio_token: str = Form(""),
-                          twilio_from: str = Form(""),
-                          twilio_to: str = Form("")):
+                          smtp_port: str = Form("587")):
     require_login(request)
     set_setting("visitor_mode", visitor_mode)
     set_setting("confidence_threshold", confidence)
@@ -462,14 +525,11 @@ async def update_settings(request: Request,
     set_setting("log_level", log_level)
     apply_log_level(log_level)
     set_setting("smtp_username", smtp_username)
-    set_setting("smtp_password", smtp_password)
+    if smtp_password:  # empty field = keep the old password
+        set_setting("smtp_password", smtp_password)
     set_setting("email_recipient", email_recipient)
     set_setting("smtp_server", smtp_server)
     set_setting("smtp_port", smtp_port)
-    set_setting("twilio_sid", twilio_sid)
-    set_setting("twilio_token", twilio_token)
-    set_setting("twilio_from", twilio_from)
-    set_setting("twilio_to", twilio_to)
 
     if decision_engine_instance:
         decision_engine_instance.set_visitor_mode(visitor_mode == "on")
@@ -485,10 +545,6 @@ async def update_settings(request: Request,
     if email_recipient: os.environ["EMAIL_RECIPIENT"] = email_recipient
     if smtp_server: os.environ["SMTP_SERVER"] = smtp_server
     if smtp_port: os.environ["SMTP_PORT"] = smtp_port
-    if twilio_sid: os.environ["TWILIO_ACCOUNT_SID"] = twilio_sid
-    if twilio_token: os.environ["TWILIO_AUTH_TOKEN"] = twilio_token
-    if twilio_from: os.environ["TWILIO_PHONE_FROM"] = twilio_from
-    if twilio_to: os.environ["TWILIO_PHONE_TO"] = twilio_to
 
     return RedirectResponse(url="/settings", status_code=302)
 
@@ -500,19 +556,9 @@ async def test_email(request: Request):
     user = require_login(request)
     from src.notifications.notifier import EmailNotifier
     notifier = EmailNotifier()
-    ok = notifier.send("OmniGuard Test", "This is a test email from OmniGuard dashboard.")
+    ok = await run_in_threadpool(notifier.send, "OmniGuard Test", "This is a test email from OmniGuard dashboard.")
     log_activity(user, "test_email", "success" if ok else "failed", request.client.host)
     return JSONResponse({"success": ok, "message": "Email sent successfully!" if ok else "Failed — check SMTP credentials."})
-
-
-@app.post("/settings/test_sms")
-async def test_sms(request: Request):
-    user = require_login(request)
-    from src.notifications.notifier import SMSNotifier
-    notifier = SMSNotifier()
-    ok = notifier.send("OmniGuard test SMS from dashboard.")
-    log_activity(user, "test_sms", "success" if ok else "failed", request.client.host)
-    return JSONResponse({"success": ok, "message": "SMS sent successfully!" if ok else "Failed — check Twilio credentials."})
 
 
 # --- Camera Source ---
@@ -520,12 +566,13 @@ async def test_sms(request: Request):
 @app.post("/settings/camera")
 async def update_camera(request: Request, camera_source: str = Form(...)):
     user = require_login(request)
+    camera_source = camera_source.strip()
+    if "@" in camera_source:
+        raise HTTPException(status_code=400, detail="Do not type the camera password here. "
+                            "Fill the CAMERA_ lines in .env and enter: hikvision")
     source = int(camera_source) if camera_source.isdigit() else camera_source
     if camera_instance:
-        camera_instance.stop()
-        camera_instance.source = source
-        camera_instance.start()
-    set_setting("camera_source", str(camera_source))
+        await run_in_threadpool(camera_instance.switch_source, source)
     log_activity(user, "camera_change", f"source={camera_source}", request.client.host)
     return RedirectResponse(url="/settings", status_code=302)
 
@@ -630,11 +677,15 @@ async def export_detections(request: Request):
 async def current_detections_api(request: Request):
     require_login(request)
     counts = {"person": 0, "fire": 0, "weapon": 0}
-    for det in current_frame_detections:
-        cls = det.get("class")
-        if cls in counts:
-            counts[cls] += 1
-    return JSONResponse(counts)
+    per_camera = {}
+    for name, dets in list(current_frame_detections.items()):
+        mine = per_camera[name] = {"person": 0, "fire": 0, "weapon": 0}
+        for det in dets:
+            cls = det.get("class")
+            if cls in counts:
+                counts[cls] += 1
+                mine[cls] += 1
+    return JSONResponse({**counts, "cameras": per_camera})
 
 
 @app.get("/api/health")
@@ -665,7 +716,8 @@ async def system_health(request: Request):
         "cpu": psutil.cpu_percent(interval=0.1),
         "ram": psutil.virtual_memory().percent,
         "disk": disk.percent,
-        "camera": camera_instance.connected if camera_instance else False,
+        "camera": any(c.connected for c in cameras_instance),
+        "cameras": [{"name": c.name, "connected": c.connected} for c in cameras_instance],
         "unacked_alerts": get_unacknowledged_count(),
         "visitor_mode": decision_engine_instance.visitor_mode if decision_engine_instance else (get_setting("visitor_mode", "off") == "on"),
         "recording_mode": recorder_instance.mode if recorder_instance else get_setting("recording_mode", "off"),
@@ -706,6 +758,7 @@ async def video_feed_snapshot(request: Request):
     if frame is None:
         raise HTTPException(status_code=503, detail="No frame available")
     import cv2
+    frame = cv2.resize(frame, ROI_REF_SIZE)  # the ROI editor draws in this size
     _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
     return StreamingResponse(iter([buf.tobytes()]), media_type="image/jpeg")
 
@@ -886,14 +939,14 @@ async def play_recording(request: Request, recording_id: int):
     if not path.exists():
         raise HTTPException(status_code=404, detail="File not found on disk")
 
-    mime = "video/mp4" if path.suffix.lower() == ".mp4" else "video/x-msvideo"
+    media_type = "video/mp4" if path.suffix == ".mp4" else "video/x-msvideo"
     file_size = path.stat().st_size
     range_header = request.headers.get("range")
 
     if range_header:
         start, end = range_header.replace("bytes=", "").split("-")
         start = int(start)
-        end = int(end) if end else file_size - 1
+        end = min(int(end), file_size - 1) if end else file_size - 1
         chunk_size = end - start + 1
 
         def _stream():
@@ -908,7 +961,7 @@ async def play_recording(request: Request, recording_id: int):
                     yield data
 
         return StreamingResponse(
-            _stream(), status_code=206, media_type=mime,
+            _stream(), status_code=206, media_type=media_type,
             headers={
                 "Content-Range": f"bytes {start}-{end}/{file_size}",
                 "Accept-Ranges": "bytes",
@@ -922,7 +975,7 @@ async def play_recording(request: Request, recording_id: int):
                 yield chunk
 
     return StreamingResponse(
-        _full_stream(), media_type=mime,
+        _full_stream(), media_type=media_type,
         headers={"Accept-Ranges": "bytes", "Content-Length": str(file_size)},
     )
 

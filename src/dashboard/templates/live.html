@@ -5,7 +5,7 @@
 
 <div class="grid-2" style="grid-template-columns: 1fr 280px; align-items: start;">
 
-  <!-- Camera Feed -->
+  <!-- Camera Feeds: one tile per camera -->
   <div class="card" style="padding: 0; overflow: hidden;">
     <div style="padding: 14px 18px; border-bottom: 1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between;">
       <div class="flex items-center gap-2">
@@ -17,15 +17,22 @@
         <span id="recBadge" style="display:none;background:rgba(255,61,87,0.15);color:#ff3d57;border:1px solid rgba(255,61,87,0.3);" class="badge">⏺ REC</span>
       </div>
     </div>
-    <div style="background:#050810; position:relative;">
-      <img id="feed" src="/video_feed"
-           style="width:100%; display:block;"
-           onerror="onFeedError()" onload="onFeedLoad()">
-      <div id="disconnectedMsg" style="display:none; padding:80px 20px; text-align:center;">
-        <div style="font-size:2.5rem; opacity:0.3; margin-bottom:12px;">◉</div>
-        <p class="text-secondary" style="margin-bottom:16px;">Camera stream unavailable</p>
-        <button class="btn btn-secondary" onclick="retryFeed()">Retry Connection</button>
+    <div style="background:#050810; display:grid; gap:4px; grid-template-columns: {{ '1fr' if cameras|length < 2 else '1fr 1fr' }};">
+      {% for name in cameras %}
+      <div style="position:relative;" class="cam-tile" data-name="{{ name }}">
+        <div style="position:absolute; top:8px; left:8px; z-index:2; display:flex; gap:6px; align-items:center; background:rgba(0,0,0,0.55); padding:3px 8px; border-radius:6px;">
+          <span class="dot dot-green cam-dot"></span>
+          <span style="font-size:0.8rem; font-weight:600; color:#fff;">{{ name }}</span>
+          <span class="cam-count" style="font-size:0.72rem; color:#ccc;"></span>
+        </div>
+        <img src="/video_feed?cam={{ loop.index0 }}" data-src="/video_feed?cam={{ loop.index0 }}"
+             style="width:100%; display:block; aspect-ratio:16/9; object-fit:contain;"
+             onerror="setTimeout(() => { this.src = this.dataset.src + '&t=' + Date.now(); }, 3000)">
       </div>
+      {% endfor %}
+      {% if not cameras %}
+      <div style="padding:80px 20px; text-align:center;"><p class="text-secondary">No camera configured</p></div>
+      {% endif %}
     </div>
   </div>
 
@@ -73,29 +80,23 @@
 </div>
 
 <script>
-function onFeedLoad() {
-  document.getElementById('statusDot').className = 'dot dot-green';
-  document.getElementById('statusText').textContent = 'Camera Online';
-  document.getElementById('liveBadge').className = 'badge badge-online';
-  document.getElementById('liveBadge').textContent = '● LIVE';
-  document.getElementById('feed').style.display = 'block';
-  document.getElementById('disconnectedMsg').style.display = 'none';
+async function pollCameras() {
+  try {
+    const d = await (await fetch('/api/health')).json();
+    const cams = d.cameras || [];
+    const online = cams.filter(c => c.connected).length;
+    document.getElementById('statusDot').className = online ? 'dot dot-green' : 'dot dot-red';
+    document.getElementById('statusText').textContent = `${online} of ${cams.length} camera(s) online`;
+    document.getElementById('liveBadge').className = online ? 'badge badge-online' : 'badge badge-offline';
+    document.getElementById('liveBadge').textContent = online ? '● LIVE' : '● OFFLINE';
+    document.querySelectorAll('.cam-tile').forEach(tile => {
+      const c = cams.find(c => c.name === tile.dataset.name);
+      tile.querySelector('.cam-dot').className = 'dot cam-dot ' + (c && c.connected ? 'dot-green' : 'dot-red');
+    });
+  } catch(e) {}
 }
-function onFeedError() {
-  document.getElementById('statusDot').className = 'dot dot-red';
-  document.getElementById('statusText').textContent = 'Stream Disconnected';
-  document.getElementById('liveBadge').className = 'badge badge-offline';
-  document.getElementById('liveBadge').textContent = '● OFFLINE';
-  document.getElementById('feed').style.display = 'none';
-  document.getElementById('disconnectedMsg').style.display = 'block';
-}
-function retryFeed() {
-  const feed = document.getElementById('feed');
-  feed.style.display = 'block';
-  document.getElementById('disconnectedMsg').style.display = 'none';
-  document.getElementById('statusText').textContent = 'Reconnecting…';
-  feed.src = '/video_feed?' + Date.now();
-}
+pollCameras();
+setInterval(pollCameras, 3000);
 
 async function pollRecording() {
   try {
@@ -117,6 +118,11 @@ async function pollDetections() {
     document.getElementById('countPerson').style.background = d.person > 0 ? 'rgba(0,230,118,0.15)' : '';
     document.getElementById('countFire').style.background = d.fire > 0 ? 'rgba(255,61,87,0.15)' : '';
     document.getElementById('countWeapon').style.background = d.weapon > 0 ? 'rgba(124,77,255,0.15)' : '';
+    document.querySelectorAll('.cam-tile').forEach(tile => {
+      const c = (d.cameras || {})[tile.dataset.name];
+      const parts = c ? [[c.person, 'person'], [c.fire, 'fire'], [c.weapon, 'weapon']].filter(p => p[0] > 0) : [];
+      tile.querySelector('.cam-count').textContent = parts.map(p => `${p[0]} ${p[1]}`).join(' · ');
+    });
   } catch(e) {}
 }
 pollDetections();
